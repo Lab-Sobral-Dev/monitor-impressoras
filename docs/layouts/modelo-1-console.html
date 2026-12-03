@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 1 · Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --fundo:#F4F5F7; --papel:#fff; --linha:#E4E6EB; --texto:#1D2330; --apagado:#6B7385; --laranja:#FB6602; --laranja-claro:#FFF1E7;
+          --erro:#D9342B; --aviso:#C77700; --ok:#1E8E57; --off:#8C94A3; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:'Manrope',system-ui,sans-serif; background:var(--fundo); color:var(--texto); font-size:14px; line-height:1.45; display:grid; grid-template-columns:232px 1fr; min-height:100vh; }
+  :focus-visible { outline:2px solid var(--laranja); outline-offset:2px; }
+  button { font:inherit; cursor:pointer; }
+
+  /* menu */
+  .menu { background:var(--papel); border-right:1px solid var(--linha); padding:22px 14px; display:flex; flex-direction:column; gap:4px; position:sticky; top:0; height:100vh; }
+  .logo { display:flex; align-items:center; gap:10px; padding:0 10px 22px; font-weight:800; font-size:16px; }
+  .logo i { width:30px; height:30px; border-radius:8px; background:var(--laranja); display:grid; place-items:center; color:#fff; font-style:normal; font-size:15px; }
+  .logo small { display:block; font-weight:500; font-size:12px; color:var(--apagado); }
+  .menu a { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:8px; color:var(--apagado); text-decoration:none; font-weight:600; }
+  .menu a svg { width:18px; height:18px; }
+  .menu a:hover { background:var(--fundo); color:var(--texto); }
+  .menu a[aria-current] { background:var(--laranja-claro); color:var(--laranja); }
+  .menu .badge { margin-left:auto; background:var(--erro); color:#fff; font-size:11px; font-weight:700; padding:1px 7px; border-radius:99px; }
+  .menu .usuario { margin-top:auto; padding:12px; border-top:1px solid var(--linha); font-size:13px; color:var(--apagado); }
+  .menu .usuario b { display:block; color:var(--texto); }
+
+  main { padding:26px 32px 40px; min-width:0; }
+  .cab { display:flex; align-items:center; gap:16px; margin-bottom:22px; }
+  .cab h1 { font-size:24px; font-weight:800; }
+  .cab .hora { color:var(--apagado); font-size:13px; }
+  .cab .acoes { margin-left:auto; display:flex; gap:8px; }
+  .bt { border:1px solid var(--linha); background:var(--papel); padding:8px 14px; border-radius:8px; font-weight:600; color:var(--texto); }
+  .bt.pri { background:var(--laranja); border-color:var(--laranja); color:#fff; }
+
+  .resumo { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:22px; }
+  .res { background:var(--papel); border:1px solid var(--linha); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; text-align:left; color:inherit; }
+  .res[aria-pressed="true"] { border-color:var(--texto); box-shadow:0 0 0 1px var(--texto); }
+  .res b { font-size:26px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }
+  .res span { color:var(--apagado); font-size:13px; }
+  .res .ic { width:38px; height:38px; border-radius:10px; display:grid; place-items:center; background:var(--c-claro); color:var(--c); flex:none; }
+  .res .ic svg { width:20px; height:20px; }
+
+  .grade { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:16px; }
+  .card { background:var(--papel); border:1px solid var(--linha); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:14px; }
+  .card .t { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+  .card h3 { font-size:15px; font-weight:700; }
+  .card .sub { color:var(--apagado); font-size:12.5px; }
+  .pill { font-size:12px; font-weight:700; padding:3px 9px; border-radius:99px; white-space:nowrap; background:var(--c-claro); color:var(--c); }
+  .ok { --c:var(--ok); --c-claro:#E4F4EC; } .aviso { --c:var(--aviso); --c-claro:#FDF0DC; } .erro { --c:var(--erro); --c-claro:#FCE6E4; } .off,.semdados { --c:var(--off); --c-claro:#EEF0F3; }
+  .aneis { display:flex; gap:6px; justify-content:space-between; }
+  .anel { display:flex; flex-direction:column; align-items:center; gap:4px; font-size:11.5px; color:var(--apagado); }
+  .anel svg { width:42px; height:42px; }
+  .anel { min-width:0; font-size:11px; }
+  .anel text { font:700 12px Manrope,sans-serif; fill:var(--texto); }
+  .anel.baixo text { fill:var(--erro); }
+  .faixa { background:var(--c-claro); color:var(--c); font-weight:600; font-size:13px; border-radius:8px; padding:8px 10px; }
+  .vazio { color:var(--apagado); font-size:13px; background:var(--fundo); border-radius:8px; padding:14px; text-align:center; }
+  .card .rod { display:flex; justify-content:space-between; color:var(--apagado); font-size:12.5px; border-top:1px solid var(--linha); padding-top:10px; margin-top:auto; }
+
+  /* notificações */
+  .filtros { display:flex; gap:6px; margin-bottom:14px; }
+  .filtros button { border:1px solid var(--linha); background:var(--papel); padding:6px 14px; border-radius:99px; color:var(--apagado); font-weight:600; font-size:13px; }
+  .filtros button[aria-pressed="true"] { background:var(--texto); color:#fff; border-color:var(--texto); }
+  .lista { background:var(--papel); border:1px solid var(--linha); border-radius:14px; overflow:hidden; }
+  .nt { display:grid; grid-template-columns:40px 1fr auto; gap:14px; padding:14px 18px; border-bottom:1px solid var(--linha); align-items:center; }
+  .nt:last-child { border-bottom:0; }
+  .nt.nova { background:#FFFAF5; }
+  .nt .ic { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:var(--c-claro); color:var(--c); }
+  .nt .ic svg { width:18px; height:18px; }
+  .nt h4 { font-size:14.5px; font-weight:700; display:flex; gap:8px; align-items:center; }
+  .nt h4 .ponto { width:8px; height:8px; border-radius:50%; background:var(--laranja); }
+  .nt p { color:var(--apagado); font-size:13px; }
+  .nt .dir { text-align:right; font-size:12.5px; color:var(--apagado); display:flex; flex-direction:column; gap:4px; align-items:flex-end; }
+  .tag { font-size:11.5px; font-weight:700; padding:2px 8px; border-radius:6px; background:#EEF0F3; color:var(--apagado); }
+  .tag.ativa { background:#FCE6E4; color:var(--erro); }
+  .alta { --c:var(--erro); --c-claro:#FCE6E4; } .media { --c:var(--aviso); --c-claro:#FDF0DC; } .info { --c:#3D6FD6; --c-claro:#E7EEFC; }
+  .nota { color:var(--apagado); font-size:13px; margin-top:12px; }
+  [hidden] { display:none !important; }
+  @media (max-width:900px) { body { grid-template-columns:1fr; } .menu { position:static; height:auto; flex-direction:row; flex-wrap:wrap; } .menu .usuario,.logo small { display:none; } .resumo { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<nav class="menu" aria-label="Principal">
+  <div class="logo"><i>T</i><div>Tinta Branca<small>Laboratório Sobral</small></div></div>
+  <a href="#impressoras" data-v="impressoras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>Impressoras</a>
+  <a href="#notificacoes" data-v="notificacoes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>Notificações<span class="badge" id="badge"></span></a>
+  <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>Estoque</a>
+  <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Relatórios</a>
+  <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>Cadastrar</a>
+  <div class="usuario"><b>Vitor Santos</b>TI</div>
+</nav>
+
+<main>
+  <section id="v-impressoras">
+    <div class="cab"><h1>Impressoras</h1><span class="hora">Lidas às 08:14</span>
+      <div class="acoes"><button class="bt">Ler agora</button><button class="bt pri">Cadastrar impressora</button></div></div>
+    <div class="resumo" id="resumo"></div>
+    <div class="grade" id="grade"></div>
+  </section>
+
+  <section id="v-notificacoes" hidden>
+    <div class="cab"><h1>Notificações</h1><span class="hora">Vindas do Zabbix. Os e-mails continuam chegando normalmente.</span>
+      <div class="acoes"><button class="bt" id="lerTodas">Marcar todas como lidas</button></div></div>
+    <div class="filtros" id="filtros" role="group" aria-label="Filtrar notificações"></div>
+    <div class="lista" id="lista"></div>
+    <p class="nota">Notificações resolvidas ficam guardadas por 90 dias.</p>
+  </section>
+</main>
+
+<script src="dados.js"></script>
+<script>
+  const rot = { ok:'Normal', aviso:'Atenção', erro:'Parada', off:'Fora da rede', semdados:'Sem leitura' };
+  const ICO = {
+    tudo:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 14h12v7H6zM6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/></svg>',
+    ok:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m5 12 5 5L20 7"/></svg>',
+    erro:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 8v5M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0"/></svg>',
+    gota:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.7 6.3 9.6a7 7 0 1 0 11.4 0z"/></svg>',
+    info:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>',
+  };
+  let filtro = 'todas';
+
+  const anel = x => { const r = 19, c = 2 * Math.PI * r, baixo = x.p <= 10 && x.k !== 'mt';
+    return `<div class="anel ${baixo ? 'baixo' : ''}"><svg viewBox="0 0 48 48" role="img" aria-label="${x.nome} ${x.p}%"><circle cx="24" cy="24" r="${r}" fill="none" stroke="#EDEFF2" stroke-width="5"/><circle cx="24" cy="24" r="${r}" fill="none" stroke="${x.cor}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${c * x.p / 100} ${c}" transform="rotate(-90 24 24)"/><text x="24" y="28" text-anchor="middle">${x.p}</text></svg>${x.nome}</div>`; };
+
+  let fImp = 'todas';
+  function impressoras() {
+    const n = f => IMPRESSORAS.filter(f).length;
+    const cards = [
+      ['todas', 'Impressoras', IMPRESSORAS.length, 'semdados', ICO.tudo],
+      ['ok', 'Funcionando', n(i => i.status === 'ok'), 'ok', ICO.ok],
+      ['problema', 'Paradas ou fora da rede', n(i => i.status === 'erro' || i.status === 'off'), 'erro', ICO.erro],
+      ['aviso', 'Pedem atenção', n(i => i.status === 'aviso'), 'aviso', ICO.gota],
+    ];
+    document.getElementById('resumo').innerHTML = cards.map(([k, t, v, cl, ic]) =>
+      `<button class="res ${cl}" data-f="${k}" aria-pressed="${fImp === k}"><span class="ic">${ic}</span><div><b>${v}</b><br><span>${t}</span></div></button>`).join('');
+    const peso = { erro:0, off:1, aviso:2, semdados:3, ok:4 };
+    const lista = IMPRESSORAS.filter(i => fImp === 'todas' || (fImp === 'problema' ? ['erro','off'].includes(i.status) : i.status === fImp))
+      .sort((a, b) => peso[a.status] - peso[b.status] || a.setor.localeCompare(b.setor));
+    document.getElementById('grade').innerHTML = lista.map(i => `
+      <article class="card">
+        <div class="t"><div><h3>${i.setor}</h3><div class="sub">${i.modelo} · ${ip(i)}</div></div><span class="pill ${i.status}">${rot[i.status]}</span></div>
+        ${i.sup.length ? `<div class="aneis">${i.sup.map(anel).join('')}</div>` : `<div class="vazio">${i.nota || 'Sem leitura de nível'}</div>`}
+        ${i.problema ? `<div class="faixa ${i.status}">${i.problema}</div>` : ''}
+        <div class="rod"><span>${i.paginas ? i.paginas.toLocaleString('pt-BR') + ' páginas' : '–'}</span><a href="#" style="color:var(--laranja);font-weight:700;text-decoration:none">Abrir</a></div>
+      </article>`).join('');
+  }
+  document.getElementById('resumo').addEventListener('click', e => { const b = e.target.closest('.res'); if (b) { fImp = b.dataset.f; impressoras(); } });
+
+  function notificacoes() {
+    const nl = NOTIFICACOES.filter(n => !n.lida).length;
+    const b = document.getElementById('badge'); b.textContent = nl; b.hidden = !nl;
+    const fs = [['todas','Todas'],['ativa','Ativas'],['naolidas','Não lidas'],['resolvida','Resolvidas']];
+    document.getElementById('filtros').innerHTML = fs.map(([k,t]) => `<button data-f="${k}" aria-pressed="${filtro===k}">${t}</button>`).join('');
+    const lista = NOTIFICACOES.filter(n => filtro === 'todas' || (filtro === 'naolidas' ? !n.lida : n.situacao === filtro));
+    document.getElementById('lista').innerHTML = lista.map(n => { const i = impDe(n.oct);
+      return `<div class="nt ${n.lida ? '' : 'nova'} ${n.gravidade}">
+        <span class="ic">${n.gravidade === 'ok' ? ICO.ok : n.gravidade === 'info' ? ICO.info : ICO.erro}</span>
+        <div><h4>${n.lida ? '' : '<span class="ponto" aria-label="Não lida"></span>'}${n.titulo}</h4><p>${i ? `${i.setor}, ${i.modelo} (${ip(i)}). ` : ''}${n.detalhe}</p></div>
+        <div class="dir"><span>${n.quando}</span><span class="tag ${n.situacao}">${n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>${n.email ? '<span>Enviada por e-mail</span>' : ''}</div>
+      </div>`; }).join('') || '<div class="vazio" style="margin:16px">Nenhuma notificação neste filtro.</div>';
+  }
+  document.getElementById('filtros').addEventListener('click', e => { if (e.target.dataset.f) { filtro = e.target.dataset.f; notificacoes(); } });
+  document.getElementById('lerTodas').onclick = () => { NOTIFICACOES.forEach(n => n.lida = true); notificacoes(); };
+
+  function rota() { const v = location.hash === '#notificacoes' ? 'notificacoes' : 'impressoras';
+    document.querySelectorAll('section[id^=v-]').forEach(s => s.hidden = s.id !== 'v-' + v);
+    document.querySelectorAll('.menu a[data-v]').forEach(a => a.toggleAttribute('aria-current', a.dataset.v === v)); }
+  addEventListener('hashchange', rota);
+  impressoras(); notificacoes(); rota();
+</script>
+</body>
+</html>

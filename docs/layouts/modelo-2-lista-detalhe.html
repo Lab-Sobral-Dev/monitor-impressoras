@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 2 · Lista e detalhe</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap" rel="stylesheet">
+<style>
+  :root { --fundo:#F2F3F5; --papel:#fff; --linha:#E2E4E8; --texto:#1F2633; --apagado:#687082; --laranja:#FB6602; --laranja-esc:#D95500;
+          --erro:#D5372A; --aviso:#BF7400; --ok:#208A55; --off:#8C94A3; }
+  * { box-sizing:border-box; margin:0; }
+  html, body { height:100%; }
+  body { font-family:'Nunito Sans',system-ui,sans-serif; background:var(--fundo); color:var(--texto); font-size:14px; line-height:1.45; display:flex; flex-direction:column; }
+  :focus-visible { outline:2px solid var(--laranja); outline-offset:2px; }
+  button { font:inherit; cursor:pointer; color:inherit; }
+
+  header { background:var(--laranja); color:#fff; padding:0 28px; display:flex; align-items:stretch; gap:36px; flex:none; }
+  .marca { display:flex; align-items:center; font-weight:800; font-size:18px; padding:14px 0; }
+  header nav { display:flex; gap:4px; }
+  header nav a { color:rgba(255,255,255,.82); text-decoration:none; font-weight:700; padding:0 14px; display:flex; align-items:center; gap:8px; border-bottom:3px solid transparent; }
+  header nav a[aria-current] { color:#fff; border-bottom-color:#fff; }
+  header nav a .n { background:#fff; color:var(--laranja-esc); font-size:11.5px; font-weight:800; padding:0 7px; border-radius:99px; }
+  .hd-dir { margin-left:auto; display:flex; align-items:center; gap:10px; font-size:13px; color:rgba(255,255,255,.9); }
+
+  .vista { flex:1; display:grid; grid-template-columns:380px 1fr; min-height:0; }
+  .col { background:var(--papel); border-right:1px solid var(--linha); display:flex; flex-direction:column; min-height:0; }
+  .busca { padding:14px 16px; border-bottom:1px solid var(--linha); display:flex; flex-direction:column; gap:10px; }
+  .busca input { font:inherit; border:1px solid var(--linha); border-radius:8px; padding:9px 12px; width:100%; background:var(--fundo); }
+  .seg { display:flex; background:var(--fundo); border-radius:8px; padding:3px; }
+  .seg button { flex:1; border:0; background:none; padding:6px; border-radius:6px; font-weight:700; font-size:13px; color:var(--apagado); }
+  .seg button[aria-pressed="true"] { background:var(--papel); color:var(--texto); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .itens { overflow:auto; flex:1; }
+  .grupo { font-size:12.5px; font-weight:800; color:var(--apagado); padding:12px 16px 6px; }
+  .item { display:grid; grid-template-columns:10px 1fr auto; gap:12px; align-items:center; width:100%; text-align:left; background:none; border:0; border-left:3px solid transparent; padding:10px 16px 10px 13px; }
+  .item:hover { background:#FAFAFB; }
+  .item[aria-selected="true"] { background:#FFF4EC; border-left-color:var(--laranja); }
+  .item .d { width:10px; height:10px; border-radius:50%; background:var(--c); }
+  .item b { display:block; font-weight:700; }
+  .item small { color:var(--apagado); font-size:12.5px; }
+  .item .min { font-size:12.5px; font-weight:700; color:var(--apagado); font-variant-numeric:tabular-nums; }
+  .item .min.baixo { color:var(--erro); }
+  .item.nova b::after { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--laranja); margin-left:6px; vertical-align:middle; }
+  .ok { --c:var(--ok); } .aviso,.media { --c:var(--aviso); } .erro,.alta { --c:var(--erro); } .off,.semdados { --c:var(--off); } .info { --c:#3E6FD8; }
+
+  .det { overflow:auto; padding:28px 36px; }
+  .det .topo { display:flex; align-items:flex-start; gap:16px; margin-bottom:22px; }
+  .det h1 { font-size:26px; font-weight:800; line-height:1.15; }
+  .det .sub { color:var(--apagado); }
+  .estado { margin-left:auto; font-weight:800; padding:6px 14px; border-radius:99px; color:#fff; background:var(--c); white-space:nowrap; }
+  .aviso-box { border-left:4px solid var(--c); background:var(--papel); border-radius:0 10px 10px 0; padding:14px 18px; margin-bottom:20px; }
+  .aviso-box b { display:block; font-size:15px; }
+  .aviso-box p { color:var(--apagado); }
+  .blocos { display:grid; grid-template-columns:1.4fr 1fr; gap:18px; }
+  .bloco { background:var(--papel); border:1px solid var(--linha); border-radius:12px; padding:18px 20px; }
+  .bloco h2 { font-size:15px; font-weight:800; margin-bottom:14px; }
+  .nv { display:grid; grid-template-columns:96px 1fr 46px; gap:12px; align-items:center; margin-bottom:12px; }
+  .nv .t { height:14px; background:#EEF0F3; border-radius:7px; overflow:hidden; }
+  .nv .t i { display:block; height:100%; border-radius:7px; background:var(--c); }
+  .nv b { text-align:right; font-variant-numeric:tabular-nums; }
+  .nv.baixo b { color:var(--erro); }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:8px 16px; }
+  dt { color:var(--apagado); } dd { margin:0; font-weight:600; }
+  .hist li { list-style:none; display:grid; grid-template-columns:96px 1fr; gap:10px; padding:8px 0; border-top:1px solid var(--linha); font-size:13.5px; }
+  .hist { padding:0; } .hist li:first-child { border-top:0; }
+  .hist time { color:var(--apagado); }
+  .acoes { display:flex; gap:8px; margin-top:20px; }
+  .bt { border:1px solid var(--linha); background:var(--papel); padding:9px 16px; border-radius:8px; font-weight:700; text-decoration:none; color:var(--texto); }
+  .bt.pri { background:var(--laranja); border-color:var(--laranja); color:#fff; }
+  .msg-email { background:var(--papel); border:1px solid var(--linha); border-radius:12px; padding:22px 24px; max-width:680px; }
+  .msg-email .de { color:var(--apagado); font-size:13px; border-bottom:1px solid var(--linha); padding-bottom:12px; margin-bottom:14px; }
+  [hidden] { display:none !important; }
+  @media (max-width:860px) { .vista { grid-template-columns:1fr; } .blocos { grid-template-columns:1fr; } header { flex-wrap:wrap; gap:0 20px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="marca">Tinta Branca</div>
+  <nav aria-label="Principal">
+    <a href="#impressoras" data-v="impressoras">Impressoras</a>
+    <a href="#notificacoes" data-v="notificacoes">Notificações <span class="n" id="badge"></span></a>
+    <a href="#">Estoque</a><a href="#">Relatórios</a>
+  </nav>
+  <div class="hd-dir">Lidas às 08:14 · Vitor Santos</div>
+</header>
+
+<div class="vista" id="v-impressoras">
+  <aside class="col">
+    <div class="busca"><input placeholder="Buscar setor, modelo ou IP" aria-label="Buscar" id="q">
+      <div class="seg" role="group" aria-label="Agrupar"><button data-g="setor" aria-pressed="true">Por setor</button><button data-g="situacao" aria-pressed="false">Por situação</button></div></div>
+    <div class="itens" id="itens" role="listbox" aria-label="Impressoras"></div>
+  </aside>
+  <section class="det" id="det" aria-live="polite"></section>
+</div>
+
+<div class="vista" id="v-notificacoes" hidden>
+  <aside class="col">
+    <div class="busca"><div class="seg" role="group" aria-label="Filtrar"><button data-n="todas" aria-pressed="true">Todas</button><button data-n="ativa" aria-pressed="false">Ativas</button><button data-n="resolvida" aria-pressed="false">Resolvidas</button></div></div>
+    <div class="itens" id="nitens" role="listbox" aria-label="Notificações"></div>
+  </aside>
+  <section class="det" id="ndet" aria-live="polite"></section>
+</div>
+
+<script src="dados.js"></script>
+<script>
+  const rot = { ok:'Normal', aviso:'Atenção', erro:'Parada', off:'Fora da rede', semdados:'Sem leitura' };
+  const peso = { erro:0, off:1, aviso:2, semdados:3, ok:4 };
+  let sel = IMPRESSORAS.find(i => i.status === 'erro').oct, grupo = 'setor', nf = 'todas', nsel = NOTIFICACOES[0].id;
+
+  function lista() {
+    const q = document.getElementById('q').value.toLowerCase();
+    const vis = IMPRESSORAS.filter(i => `${i.setor} ${i.modelo} ${ip(i)}`.toLowerCase().includes(q));
+    const chave = i => grupo === 'setor' ? i.setor : rot[i.status];
+    const grupos = {}; vis.sort((a, b) => grupo === 'setor' ? a.setor.localeCompare(b.setor) : peso[a.status] - peso[b.status]).forEach(i => (grupos[chave(i)] ??= []).push(i));
+    document.getElementById('itens').innerHTML = Object.entries(grupos).map(([g, is]) => `<div class="grupo">${g}</div>` + is.map(i => { const m = menorNivel(i);
+      return `<button class="item ${i.status}" role="option" data-o="${i.oct}" aria-selected="${i.oct === sel}"><span class="d"></span><span><b>${grupo === 'setor' ? i.modelo : i.setor}</b><small>${ip(i)}${i.problema ? ' · ' + i.problema : ''}</small></span><span class="min ${m <= 10 ? 'baixo' : ''}">${m <= 100 ? m + '%' : ''}</span></button>`; }).join('')).join('');
+    detalhe();
+  }
+  function detalhe() {
+    const i = impDe(sel);
+    const hist = NOTIFICACOES.filter(n => n.oct === i.oct);
+    document.getElementById('det').innerHTML = `
+      <div class="topo"><div><h1>${i.setor}</h1><div class="sub">${i.modelo} · ${ip(i)} · ${nomeImp(i)}</div></div><span class="estado ${i.status}">${rot[i.status]}</span></div>
+      ${i.problema ? `<div class="aviso-box ${i.status}"><b>${i.problema}</b><p>${i.nota || 'Aberto desde a última leitura.'}</p></div>` : ''}
+      <div class="blocos">
+        <div class="bloco"><h2>Tinta e toner</h2>${i.sup.length ? i.sup.map(x => `<div class="nv ${x.p <= 10 && x.k !== 'mt' ? 'baixo' : ''}"><span>${x.nome}</span><div class="t"><i style="width:${x.p}%;--c:${x.cor}"></i></div><b>${x.p}%</b></div>`).join('') : `<p class="sub">${i.nota || 'Sem leitura de nível.'}</p>`}</div>
+        <div class="bloco"><h2>Ficha</h2><dl><dt>Setor</dt><dd>${i.setor}</dd><dt>Modelo</dt><dd>${i.modelo}</dd><dt>IP</dt><dd>${ip(i)}</dd><dt>Tipo</dt><dd>${i.tipo === 'tinta' ? 'Jato de tinta' : 'Laser'}</dd><dt>Páginas</dt><dd>${i.paginas ? i.paginas.toLocaleString('pt-BR') : '–'}</dd></dl></div>
+        <div class="bloco" style="grid-column:1/-1"><h2>Notificações desta impressora</h2>${hist.length ? `<ul class="hist">${hist.map(n => `<li><time>${n.quando}</time><span><b>${n.titulo}.</b> ${n.detalhe}</span></li>`).join('')}</ul>` : '<p class="sub">Nenhuma notificação recente.</p>'}</div>
+      </div>
+      <div class="acoes"><a class="bt pri" href="#">Abrir página da impressora</a><a class="bt" href="#">Editar cadastro</a><a class="bt" href="#">Ver no Zabbix</a></div>`;
+  }
+  document.getElementById('itens').addEventListener('click', e => { const b = e.target.closest('.item'); if (b) { sel = +b.dataset.o; lista(); } });
+  document.getElementById('q').addEventListener('input', lista);
+  document.querySelector('#v-impressoras .seg').addEventListener('click', e => { if (e.target.dataset.g) { grupo = e.target.dataset.g; e.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === e.target)); lista(); } });
+
+  function nlista() {
+    const nl = NOTIFICACOES.filter(n => !n.lida).length; const b = document.getElementById('badge'); b.textContent = nl; b.hidden = !nl;
+    const vis = NOTIFICACOES.filter(n => nf === 'todas' || n.situacao === nf);
+    document.getElementById('nitens').innerHTML = vis.map(n => { const i = impDe(n.oct);
+      return `<button class="item ${n.gravidade} ${n.lida ? '' : 'nova'}" role="option" data-id="${n.id}" aria-selected="${n.id === nsel}"><span class="d"></span><span><b>${n.titulo}</b><small>${i ? i.setor + ' · ' + ip(i) : 'Sistema'}</small></span><span class="min">${n.quando.replace('Hoje, ', '')}</span></button>`; }).join('');
+    const n = NOTIFICACOES.find(x => x.id === nsel), i = impDe(n.oct);
+    document.getElementById('ndet').innerHTML = `
+      <div class="topo"><div><h1>${n.titulo}</h1><div class="sub">${n.quando}${i ? ` · ${i.setor}, ${i.modelo}` : ''}</div></div><span class="estado ${n.situacao === 'ativa' ? 'erro' : 'ok'}">${n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span></div>
+      <div class="msg-email"><div class="de">${n.email ? 'Também enviada por e-mail para vitor.santos@laboratoriosobral.com.br' : 'Registrada pelo Zabbix (sem e-mail: anterior à regra de alertas)'}</div>
+        <p><b>${n.detalhe}.</b></p>${i ? `<p class="sub" style="margin-top:8px">${nomeImp(i)} · ${ip(i)}</p>` : ''}
+        ${i ? `<div class="acoes"><button class="bt pri" data-ir="${i.oct}">Ver impressora</button><a class="bt" href="#">Ver no Zabbix</a></div>` : ''}</div>`;
+  }
+  document.getElementById('nitens').addEventListener('click', e => { const b = e.target.closest('.item'); if (b) { nsel = +b.dataset.id; NOTIFICACOES.find(x => x.id === nsel).lida = true; nlista(); } });
+  document.querySelector('#v-notificacoes .seg').addEventListener('click', e => { if (e.target.dataset.n) { nf = e.target.dataset.n; e.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === e.target)); nlista(); } });
+  document.getElementById('ndet').addEventListener('click', e => { if (e.target.dataset.ir) { sel = +e.target.dataset.ir; location.hash = 'impressoras'; lista(); } });
+
+  function rota() { const v = location.hash === '#notificacoes' ? 'notificacoes' : 'impressoras';
+    document.getElementById('v-impressoras').hidden = v !== 'impressoras'; document.getElementById('v-notificacoes').hidden = v !== 'notificacoes';
+    document.querySelectorAll('header nav a[data-v]').forEach(a => a.toggleAttribute('aria-current', a.dataset.v === v)); }
+  addEventListener('hashchange', rota);
+  lista(); nlista(); rota();
+</script>
+</body>
+</html>

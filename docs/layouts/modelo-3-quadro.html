@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo 3 · Quadro por situação</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --fundo:#EDEFF3; --papel:#fff; --linha:#DFE2E8; --texto:#1B2230; --apagado:#677084; --laranja:#FB6602;
+          --erro:#D63A2F; --aviso:#C47A00; --ok:#21895A; --off:#8B93A4; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:'Plus Jakarta Sans',system-ui,sans-serif; background:var(--fundo); color:var(--texto); font-size:14px; line-height:1.45; }
+  :focus-visible { outline:2px solid var(--laranja); outline-offset:2px; }
+  button { font:inherit; cursor:pointer; color:inherit; }
+
+  header { background:var(--papel); border-bottom:1px solid var(--linha); padding:12px 28px; display:flex; align-items:center; gap:24px; position:sticky; top:0; z-index:5; }
+  .marca { font-weight:800; font-size:17px; display:flex; align-items:center; gap:8px; }
+  .marca::before { content:''; width:12px; height:12px; border-radius:3px; background:var(--laranja); transform:rotate(45deg); }
+  .abas { display:flex; gap:4px; background:var(--fundo); padding:4px; border-radius:10px; }
+  .abas a { text-decoration:none; color:var(--apagado); font-weight:700; padding:7px 16px; border-radius:7px; display:flex; gap:8px; align-items:center; }
+  .abas a[aria-current] { background:var(--papel); color:var(--texto); box-shadow:0 1px 3px rgba(20,30,50,.1); }
+  .abas .n { background:var(--laranja); color:#fff; font-size:11px; padding:0 7px; border-radius:99px; }
+  header .dir { margin-left:auto; color:var(--apagado); font-size:13px; display:flex; gap:14px; align-items:center; }
+  header .dir button { border:1px solid var(--linha); background:var(--papel); border-radius:8px; padding:7px 12px; font-weight:700; }
+
+  main { padding:22px 28px 40px; }
+  h1 { font-size:22px; font-weight:800; margin-bottom:4px; }
+  .lead { color:var(--apagado); margin-bottom:20px; }
+
+  .quadro { display:grid; grid-template-columns:repeat(4,minmax(240px,1fr)); gap:16px; align-items:start; }
+  .coluna { background:rgba(255,255,255,.45); border-radius:14px; padding:12px; }
+  .coluna h2 { font-size:14px; font-weight:800; display:flex; align-items:center; gap:8px; padding:2px 4px 12px; }
+  .coluna h2::before { content:''; width:10px; height:10px; border-radius:50%; background:var(--c); }
+  .coluna h2 span { margin-left:auto; color:var(--apagado); font-weight:700; }
+  .coluna .vazia { color:var(--apagado); font-size:13px; padding:10px 4px; }
+  .c-erro { --c:var(--erro); } .c-aviso { --c:var(--aviso); } .c-ok { --c:var(--ok); } .c-sem { --c:var(--off); }
+  .cartao { background:var(--papel); border-radius:10px; padding:12px 14px; margin-bottom:10px; box-shadow:0 1px 2px rgba(20,30,50,.06); border-top:3px solid var(--c); }
+  .cartao .l1 { display:flex; justify-content:space-between; gap:8px; font-weight:800; }
+  .cartao .l1 small { color:var(--apagado); font-weight:600; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  .cartao .l2 { color:var(--apagado); font-size:12.5px; }
+  .cartao .prob { margin-top:8px; font-weight:700; font-size:13px; color:var(--c); }
+  .cores { display:flex; gap:6px; margin-top:10px; }
+  .cor { flex:1; display:flex; flex-direction:column; gap:3px; }
+  .cor i { height:7px; background:#EEF0F4; border-radius:4px; overflow:hidden; }
+  .cor i::before { content:''; display:block; height:100%; width:var(--p); background:var(--k); border-radius:4px; }
+  .cor span { font-size:11px; font-weight:700; color:var(--apagado); font-variant-numeric:tabular-nums; }
+  .cor.baixo span { color:var(--erro); }
+  .coluna.c-ok .cartao { padding:9px 12px; }
+
+  /* notificações */
+  .nt-wrap { display:grid; grid-template-columns:1fr 280px; gap:24px; align-items:start; max-width:1100px; }
+  .dia { font-weight:800; font-size:13px; color:var(--apagado); margin:18px 0 10px; }
+  .dia:first-child { margin-top:0; }
+  .linha { position:relative; padding-left:28px; }
+  .linha::before { content:''; position:absolute; left:8px; top:6px; bottom:6px; width:2px; background:var(--linha); }
+  .ev { position:relative; background:var(--papel); border-radius:10px; padding:12px 16px; margin-bottom:10px; display:grid; grid-template-columns:1fr auto; gap:4px 14px; }
+  .ev::before { content:''; position:absolute; left:-25px; top:16px; width:12px; height:12px; border-radius:50%; background:var(--c); box-shadow:0 0 0 3px var(--fundo); }
+  .ev.alta { --c:var(--erro); } .ev.media { --c:var(--aviso); } .ev.ok { --c:var(--ok); } .ev.info { --c:#3E6FD8; }
+  .ev b { font-weight:800; }
+  .ev .meta { color:var(--apagado); font-size:12.5px; text-align:right; }
+  .ev p { color:var(--apagado); font-size:13px; grid-column:1; }
+  .ev .chips { grid-column:1/-1; display:flex; gap:6px; margin-top:4px; }
+  .chip { font-size:11.5px; font-weight:700; border-radius:6px; padding:2px 8px; background:#EEF0F4; color:var(--apagado); }
+  .chip.ativa { background:#FCE7E5; color:var(--erro); }
+  .chip.nova { background:#FFEEDF; color:#C24F00; }
+  .lado { background:var(--papel); border-radius:12px; padding:16px 18px; position:sticky; top:80px; }
+  .lado h3 { font-size:14px; font-weight:800; margin-bottom:10px; }
+  .lado label { display:flex; gap:8px; align-items:center; padding:5px 0; }
+  .lado .cont { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:16px; }
+  .lado .cont div { background:var(--fundo); border-radius:8px; padding:10px; }
+  .lado .cont b { display:block; font-size:22px; font-weight:800; }
+  .lado .cont span { color:var(--apagado); font-size:12.5px; }
+  .lado p { color:var(--apagado); font-size:12.5px; margin-top:12px; }
+  [hidden] { display:none !important; }
+  @media (max-width:1100px) { .quadro { grid-template-columns:1fr 1fr; } .nt-wrap { grid-template-columns:1fr; } .lado { position:static; } }
+  @media (max-width:640px) { .quadro { grid-template-columns:1fr; } header { flex-wrap:wrap; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="marca">Tinta Branca</div>
+  <nav class="abas" aria-label="Principal">
+    <a href="#impressoras" data-v="impressoras">Impressoras</a>
+    <a href="#notificacoes" data-v="notificacoes">Notificações <span class="n" id="badge"></span></a>
+    <a href="#">Estoque</a><a href="#">Relatórios</a>
+  </nav>
+  <div class="dir">Lidas às 08:14<button>Ler agora</button></div>
+</header>
+
+<main>
+  <section id="v-impressoras">
+    <h1 id="titulo"></h1>
+    <p class="lead">Cada coluna é uma situação. Quando uma impressora volta ao normal, ela passa sozinha para a última coluna.</p>
+    <div class="quadro" id="quadro"></div>
+  </section>
+
+  <section id="v-notificacoes" hidden>
+    <h1>Notificações</h1>
+    <p class="lead">As mesmas que o Zabbix envia para o seu e-mail, guardadas aqui com o histórico.</p>
+    <div class="nt-wrap">
+      <div id="linha"></div>
+      <aside class="lado">
+        <div class="cont" id="cont"></div>
+        <h3>Mostrar</h3>
+        <label><input type="checkbox" data-s="ativa" checked> Ativas</label>
+        <label><input type="checkbox" data-s="resolvida" checked> Resolvidas</label>
+        <h3 style="margin-top:12px">Gravidade</h3>
+        <label><input type="checkbox" data-g="alta" checked> Alta</label>
+        <label><input type="checkbox" data-g="media" checked> Média</label>
+        <label><input type="checkbox" data-g="ok" checked> Normalizou</label>
+        <label><input type="checkbox" data-g="info" checked> Informação</label>
+        <p>Os e-mails continuam indo para vitor.santos@laboratoriosobral.com.br.</p>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<script src="dados.js"></script>
+<script>
+  const COLS = [
+    ['c-erro', 'Paradas ou fora da rede', i => i.status === 'erro' || i.status === 'off'],
+    ['c-aviso', 'Pedem atenção', i => i.status === 'aviso'],
+    ['c-sem', 'Sem leitura de nível', i => i.status === 'semdados'],
+    ['c-ok', 'Funcionando', i => i.status === 'ok'],
+  ];
+  const pend = IMPRESSORAS.filter(i => ['erro','off','aviso'].includes(i.status)).length;
+  document.getElementById('titulo').textContent = `${pend} de ${IMPRESSORAS.length} impressoras precisam de atenção`;
+  const cores = i => i.sup.length ? `<div class="cores">${i.sup.map(x => `<div class="cor ${x.p <= 10 && x.k !== 'mt' ? 'baixo' : ''}" title="${x.nome} ${x.p}%"><i style="--p:${x.p}%;--k:${x.cor}"></i><span>${x.k === 'mt' ? 'Man. ' : ''}${x.p}%</span></div>`).join('')}</div>` : '';
+  document.getElementById('quadro').innerHTML = COLS.map(([cl, t, f]) => { const is = IMPRESSORAS.filter(f).sort((a, b) => menorNivel(a) - menorNivel(b));
+    return `<section class="coluna ${cl}" aria-label="${t}"><h2>${t}<span>${is.length}</span></h2>${is.map(i => `
+      <article class="cartao"><div class="l1">${i.setor}<small>.${i.oct}</small></div><div class="l2">${i.modelo}</div>
+      ${i.problema ? `<div class="prob">${i.problema}</div>` : ''}${i.status === 'semdados' ? `<div class="l2" style="margin-top:6px">${i.nota}</div>` : ''}${cores(i)}</article>`).join('') || '<div class="vazia">Nenhuma</div>'}</section>`; }).join('');
+
+  function notificacoes() {
+    const nl = NOTIFICACOES.filter(n => !n.lida).length; const b = document.getElementById('badge'); b.textContent = nl; b.hidden = !nl;
+    document.getElementById('cont').innerHTML = `<div><b>${NOTIFICACOES.filter(n => n.situacao === 'ativa').length}</b><span>ativas</span></div><div><b>${nl}</b><span>não lidas</span></div>`;
+    const sOk = [...document.querySelectorAll('[data-s]:checked')].map(c => c.dataset.s), gOk = [...document.querySelectorAll('[data-g]:checked')].map(c => c.dataset.g);
+    const vis = NOTIFICACOES.filter(n => sOk.includes(n.situacao) && gOk.includes(n.gravidade));
+    const dias = {}; vis.forEach(n => (dias[n.quando.split(',')[0]] ??= []).push(n));
+    document.getElementById('linha').innerHTML = Object.entries(dias).map(([d, ns]) => `<div class="dia">${d}</div><div class="linha">${ns.map(n => { const i = impDe(n.oct);
+      return `<article class="ev ${n.gravidade}"><b>${n.titulo}</b><span class="meta">${n.quando.split(', ')[1]}</span><p>${i ? `${i.setor}, ${i.modelo} (.${i.oct}). ` : ''}${n.detalhe}</p>
+        <div class="chips">${n.lida ? '' : '<span class="chip nova">Nova</span>'}<span class="chip ${n.situacao}">${n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>${n.email ? '<span class="chip">Enviada por e-mail</span>' : ''}</div></article>`; }).join('')}</div>`).join('') || '<p class="lead">Nenhuma notificação com esses filtros.</p>';
+  }
+  document.querySelector('.lado').addEventListener('change', notificacoes);
+
+  function rota() { const v = location.hash === '#notificacoes' ? 'notificacoes' : 'impressoras';
+    document.getElementById('v-impressoras').hidden = v !== 'impressoras'; document.getElementById('v-notificacoes').hidden = v !== 'notificacoes';
+    document.querySelectorAll('.abas a[data-v]').forEach(a => a.toggleAttribute('aria-current', a.dataset.v === v)); }
+  addEventListener('hashchange', rota);
+  notificacoes(); rota();
+</script>
+</body>
+</html>

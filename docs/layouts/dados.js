@@ -39,6 +39,19 @@ const EVENTOS = [
   { hora: 'ontem 12:10', oct: 32,  texto: 'Toner abaixo de 10%', tipo: 'aviso' },
 ];
 
-const nomeImp = i => `IMP-${i.setor.split(/[^A-Za-zÀ-ú]+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join('')}-${i.oct}`;
+// Notificações como viriam do Zabbix (mesmo conteúdo dos e-mails)
+const NOTIFICACOES = [
+  { id: 9, quando: 'Hoje, 07:54', oct: 210, titulo: 'Impressora voltou a responder', detalhe: 'Ficou 19h36 fora da rede', gravidade: 'ok', situacao: 'resolvida', email: true, lida: false },
+  { id: 8, quando: 'Hoje, 07:12', oct: 61, titulo: 'Toner preto em 0%', detalhe: 'HP LaserJet E42540 parada até a troca', gravidade: 'alta', situacao: 'ativa', email: true, lida: false },
+  { id: 7, quando: 'Ontem, 18:15', oct: null, titulo: 'E-mail de teste enviado', detalhe: 'Remetente ti@laboratoriosobral.com.br', gravidade: 'info', situacao: 'resolvida', email: true, lida: true },
+  { id: 6, quando: 'Ontem, 15:18', oct: 77, titulo: 'Pedindo manutenção', detalhe: 'HP LaserJet Pro 4103fdw', gravidade: 'media', situacao: 'ativa', email: false, lida: true },
+  { id: 5, quando: 'Ontem, 12:18', oct: 210, titulo: 'Impressora fora do ar', detalhe: 'Sem resposta SNMP há 10 minutos', gravidade: 'alta', situacao: 'resolvida', email: false, lida: true },
+  { id: 4, quando: 'Ontem, 12:18', oct: 101, titulo: 'Impressora fora do ar', detalhe: 'Sem resposta SNMP há 10 minutos', gravidade: 'alta', situacao: 'ativa', email: false, lida: true },
+  { id: 3, quando: 'Ontem, 12:10', oct: 32, titulo: 'Toner abaixo de 10%', detalhe: 'Preto em 8%', gravidade: 'media', situacao: 'ativa', email: false, lida: true },
+  { id: 2, quando: 'Ontem, 12:05', oct: 99, titulo: 'Equipamento trocado', detalhe: 'Série KNDX02348 → YPU47514 (Canon GX7000 → MF650C)', gravidade: 'info', situacao: 'resolvida', email: false, lida: true },
+];
+const impDe = oct => IMPRESSORAS.find(i => i.oct === oct);
+
+const nomeImp =i => `IMP-${i.setor.split(/[^A-Za-zÀ-ú]+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join('')}-${i.oct}`;
 const ip = i => `192.86.221.${i.oct}`;
 const menorNivel = i => i.sup.filter(x => x.k !== 'mt').reduce((m, x) => Math.min(m, x.p), 101);
