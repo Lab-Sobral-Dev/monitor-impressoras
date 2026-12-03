@@ -15,6 +15,7 @@ const {
     normalizarSerie, serieDivergente, SEM_MONITORAMENTO
 } = require('./lib/leitura-impressora');
 const { gerarPDF } = require('./lib/pdf');
+const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
     consumoDiarioPorImpressora, paginasPorPeriodo, horasDoExpediente
@@ -427,6 +428,12 @@ const dbReady = new Promise(resolve => {
         )`);
         db.run(`ALTER TABLE impressoes_cursor ADD COLUMN last_line_jobpages INTEGER NOT NULL DEFAULT 0`, () => {});
         db.run(`INSERT OR IGNORE INTO impressoes_cursor (id, last_line, last_line_jobpages) VALUES (1, 0, 0)`);
+        db.run(`CREATE TABLE IF NOT EXISTS notificacoes_lidas (
+            usuario TEXT NOT NULL,
+            evento_id TEXT NOT NULL,
+            lida_em TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (usuario, evento_id)
+        )`);
         db.run('SELECT 1', resolve);
     });
 });
@@ -1480,6 +1487,79 @@ app.get('/api/relatorios/estoque', exigirPermissao('relatorios'), async (req, re
     }
 });
 
+// ── Notificações (lidas do Zabbix; o e-mail continua sendo enviado pelo Zabbix) ──
+// Ausente ZABBIX_URL/ZABBIX_TOKEN = tela mostra "não configurado", nunca falha em silêncio.
+const ZABBIX_URL   = process.env.ZABBIX_URL;
+const ZABBIX_TOKEN = process.env.ZABBIX_TOKEN;
+const ZABBIX_GRUPO = process.env.ZABBIX_GRUPO_IMPRESSORAS || 'Impressoras LAN';
+const ZABBIX_PREFIXO = process.env.ZABBIX_PREFIXO_HOST ?? 'IMP-';
+const NOTIF_TTL    = 60_000;
+let notifCache = null; // { em, lista }
+let notifBusca = null; // Promise da consulta em andamento (evita consultas paralelas)
+
+function limparCacheNotificacoes() { notifCache = null; notifBusca = null; }
+
+async function notificacoesDoZabbix() {
+    if (notifCache && Date.now() - notifCache.em < NOTIF_TTL) return notifCache;
+    if (!notifBusca) {
+        const chamar = criarClienteZabbix({ url: ZABBIX_URL, token: ZABBIX_TOKEN });
+        notifBusca = buscarNotificacoes(chamar, { grupo: ZABBIX_GRUPO, prefixoHost: ZABBIX_PREFIXO })
+            .then(lista => (notifCache = { em: Date.now(), lista }))
+            .finally(() => { notifBusca = null; });
+    }
+    return notifBusca;
+}
+
+app.get('/api/notificacoes', exigirPermissao('dashboard'), async (req, res, next) => {
+    if (!ZABBIX_URL || !ZABBIX_TOKEN) return res.json({ configurado: false, notificacoes: [], nao_lidas: 0 });
+    let dados, aviso = null;
+    try {
+        dados = await notificacoesDoZabbix();
+    } catch (e) {
+        console.error('Erro ao consultar o Zabbix:', e.message);
+        if (!notifCache) return res.status(502).json({ erro: `Não foi possível consultar o Zabbix: ${e.message}` });
+        dados = notifCache; // mostra a última lista boa, avisando que pode estar desatualizada
+        aviso = 'O Zabbix não respondeu agora. Mostrando a última consulta.';
+    }
+    try {
+        const usuario = req.adminUser.usuario;
+        const [lidas, imps] = await Promise.all([
+            consultarTodos('SELECT evento_id FROM notificacoes_lidas WHERE usuario = ?', [usuario]),
+            consultarTodos('SELECT id, nome AS fabricante, ip, modelo, localizacao FROM impressoras')
+        ]);
+        const idsLidos = new Set(lidas.map(l => l.evento_id));
+        const impPorIp = new Map(imps.filter(i => i.ip).map(i => [i.ip, i]));
+        const notificacoes = dados.lista.map(n => ({ ...n, lida: idsLidos.has(n.id), impressora: impPorIp.get(n.ip) || null }));
+        res.json({
+            configurado: true,
+            atualizado_em: new Date(dados.em).toISOString(),
+            aviso,
+            nao_lidas: notificacoes.filter(n => !n.lida).length,
+            notificacoes
+        });
+    } catch (e) {
+        next(e);
+    }
+});
+
+// Marca como lidas: { ids: ['123', ...] } ou { todas: true } (as da última consulta)
+app.post('/api/notificacoes/lidas', exigirPermissao('dashboard'), async (req, res, next) => {
+    const { ids, todas } = req.body || {};
+    let lista;
+    if (todas === true) lista = (notifCache?.lista || []).map(n => n.id);
+    else if (Array.isArray(ids) && ids.length <= 500 && ids.every(i => /^\d{1,20}$/.test(String(i)))) lista = ids.map(String);
+    else return res.status(400).json({ erro: 'Informe "ids" (lista de números) ou "todas": true.' });
+    try {
+        const usuario = req.adminUser.usuario;
+        for (const id of lista) {
+            await executar('INSERT OR IGNORE INTO notificacoes_lidas (usuario, evento_id) VALUES (?, ?)', [usuario, id]);
+        }
+        res.json({ marcadas: lista.length });
+    } catch (e) {
+        next(e);
+    }
+});
+
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
     console.error(`[${new Date().toISOString()}] ${req.method} ${req.url}`, err);
@@ -1487,7 +1567,7 @@ app.use((err, req, res, next) => {
 });
 
 module.exports = { app, db, dbReady, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
-    detectarLeituraParada, atualizarLeiturasParadas, limparHistoricoAntigo, horasDoExpediente, preverFimDosSuprimentos, previsaoAindaValida, modeloDeEstoque };
+    detectarLeituraParada, atualizarLeiturasParadas, limparCacheNotificacoes, limparHistoricoAntigo, horasDoExpediente, preverFimDosSuprimentos, previsaoAindaValida, modeloDeEstoque };
 
 // ── Inicialização e graceful shutdown (apenas quando executado diretamente) ────
 if (require.main === module) {

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tinta Branca | Notificações</title>
+  <link rel="stylesheet" href="shared.css">
+  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="lista-detalhe.css">
+  <style>
+    .msg { background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 22px 24px; max-width: 720px; }
+    .msg .de { color: var(--mt); font-size: 13px; border-bottom: 1px solid var(--bd); padding-bottom: 12px; margin-bottom: 14px; }
+    .msg dl { margin-top: 6px; }
+    .email-falhou { color: var(--no); font-weight: 700; }
+    .rodape-col { padding: 10px 16px; border-top: 1px solid var(--bd); display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mt); }
+    .rodape-col button { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 4px 0; }
+    .rodape-col button:disabled { color: var(--mt); cursor: default; }
+    .aviso-topo { background: #FDF3E1; color: #7A4A00; padding: 8px 16px; font-size: 13px; }
+    [data-theme="dark"] .aviso-topo { background: rgba(245,158,11,.14); color: #fcd34d; }
+  </style>
+</head>
+<body>
+<script src="admin-auth.js"></script>
+<script>requirePermission('dashboard'); initTheme();</script>
+
+<div class="vista">
+  <aside class="col">
+    <div class="col-topo">
+      <div class="resumo" id="resumo" aria-live="polite"></div>
+      <div class="seg" role="group" aria-label="Filtrar notificações">
+        <button type="button" data-f="todas" aria-pressed="true">Todas</button>
+        <button type="button" data-f="ativa" aria-pressed="false">Ativas</button>
+        <button type="button" data-f="naolidas" aria-pressed="false">Não lidas</button>
+        <button type="button" data-f="resolvida" aria-pressed="false">Resolvidas</button>
+      </div>
+    </div>
+    <div id="avisoTopo" class="aviso-topo" hidden></div>
+    <div class="itens" id="itens" role="listbox" aria-label="Notificações"><p class="vazio">Carregando…</p></div>
+    <div class="rodape-col"><span id="atualizado"></span><button type="button" id="lerTodas" disabled>Marcar todas como lidas</button></div>
+  </aside>
+  <section class="det" id="det" aria-live="polite"></section>
+</div>
+
+<script>
+  setActiveNav();
+
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
+  let lista = [], filtro = 'todas', selecionada = location.hash.slice(1) || null, timer = null;
+  const GRAV = { alta: 'Alta', media: 'Média', info: 'Informação' };
+  const EMAIL = {
+    enviado: 'Também enviada por e-mail.',
+    pendente: 'O e-mail está na fila de envio do Zabbix.',
+    falhou: '<span class="email-falhou">O Zabbix tentou enviar o e-mail, mas o envio falhou.</span> Confira em Relatórios → Ações no Zabbix.',
+  };
+
+  const quando = iso => {
+    const d = new Date(iso), hoje = new Date(), ontem = new Date(); ontem.setDate(hoje.getDate() - 1);
+    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === hoje.toDateString()) return hora;
+    if (d.toDateString() === ontem.toDateString()) return 'Ontem, ' + hora;
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + hora;
+  };
+  const completo = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const duracao = (a, b) => {
+    const min = Math.round((new Date(b || Date.now()) - new Date(a)) / 60000);
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60);
+    return h < 48 ? `${h}h${String(min % 60).padStart(2, '0')}` : `${Math.floor(h / 24)} dias`;
+  };
+  const origem = n => n.impressora
+    ? `${n.impressora.localizacao || 'Sem setor'} · ${n.ip}`
+    : (n.host ? `${n.host}${n.ip ? ' · ' + n.ip : ''}` : 'Zabbix');
+
+  function visiveis() {
+    return lista.filter(n => filtro === 'todas' || (filtro === 'naolidas' ? !n.lida : n.situacao === filtro));
+  }
+
+  function render() {
+    const ativas = lista.filter(n => n.situacao === 'ativa').length, naoLidas = lista.filter(n => !n.lida).length;
+    document.getElementById('resumo').innerHTML =
+      `<span class="r-erro"><b>${ativas}</b> ativas</span><span><b>${naoLidas}</b> não lidas</span><span><b>${lista.length}</b> nos últimos 30 dias</span>`;
+    document.getElementById('lerTodas').disabled = !naoLidas;
+    atualizarContadorNotificacoes(naoLidas);
+
+    const vis = visiveis();
+    document.getElementById('itens').innerHTML = vis.map(n => `
+      <button type="button" class="item ${n.situacao === 'resolvida' ? 'ok' : n.gravidade} ${n.lida ? '' : 'nova'}" role="option" data-id="${esc(n.id)}" aria-selected="${n.id === selecionada}">
+        <span class="ponto" aria-hidden="true"></span>
+        <span><b>${esc(n.titulo)}</b><small>${esc(origem(n))}</small></span>
+        <span class="min">${quando(n.inicio)}</span>
+      </button>`).join('') || '<p class="vazio">Nenhuma notificação neste filtro.</p>';
+    renderDetalhe();
+  }
+
+  function renderDetalhe() {
+    const det = document.getElementById('det');
+    const n = lista.find(x => x.id === selecionada);
+    if (!n) { det.innerHTML = `<div class="det-vazio">${lista.length ? 'Escolha uma notificação na lista.' : 'Nenhuma notificação nos últimos 30 dias.'}</div>`; return; }
+    const imp = n.impressora;
+    det.innerHTML = `
+      <div class="det-topo">
+        <div><h1>${esc(n.titulo)}</h1><div class="sub">${completo(n.inicio)} · ${esc(origem(n))}</div></div>
+        <span class="estado ${n.situacao === 'ativa' ? n.gravidade : 'ok'}">${n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>
+      </div>
+      <div class="msg">
+        <div class="de">${EMAIL[n.email] || 'Sem e-mail para esta notificação (problemas anteriores à regra de alertas não geram e-mail).'}</div>
+        <dl>
+          <dt>Impressora</dt><dd>${imp ? esc([imp.fabricante, imp.modelo].filter(Boolean).join(' ')) : esc(n.host || '–')}</dd>
+          <dt>Setor</dt><dd>${esc(imp?.localizacao || 'Não cadastrada no Tinta Branca')}</dd>
+          <dt>IP</dt><dd>${esc(n.ip || '–')}</dd>
+          <dt>Gravidade</dt><dd>${GRAV[n.gravidade] || '–'}</dd>
+          <dt>Começou</dt><dd>${completo(n.inicio)}</dd>
+          <dt>${n.situacao === 'ativa' ? 'Aberta há' : 'Resolvida em'}</dt><dd>${n.situacao === 'ativa' ? duracao(n.inicio) : `${completo(n.resolvida_em)} (durou ${duracao(n.inicio, n.resolvida_em)})`}</dd>
+        </dl>
+        <div class="acoes">
+          ${imp ? `<a class="bt pri" href="admin.html#${imp.id}">Ver impressora</a>` : ''}
+          ${n.lida ? '' : '<button type="button" class="bt" id="btLida">Marcar como lida</button>'}
+        </div>
+      </div>`;
+    document.getElementById('btLida')?.addEventListener('click', () => marcarLidas([n.id]));
+  }
+
+  async function marcarLidas(ids, todas = false) {
+    try {
+      const r = await fetch('/api/notificacoes/lidas', { method: 'POST', headers: authHeaders(), body: JSON.stringify(todas ? { todas: true } : { ids }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      lista.forEach(n => { if (todas || ids.includes(n.id)) n.lida = true; });
+      render();
+    } catch (e) { console.error('Não foi possível marcar como lida:', e); }
+  }
+
+  async function carregar() {
+    const itens = document.getElementById('itens'), aviso = document.getElementById('avisoTopo');
+    try {
+      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'HTTP ' + r.status);
+      if (!j.configurado) {
+        itens.innerHTML = '<p class="vazio">A ligação com o Zabbix ainda não foi configurada no servidor.</p>';
+        document.getElementById('det').innerHTML = `<div class="msg"><h2 style="font-size:17px;margin-bottom:8px">Falta configurar o Zabbix</h2>
+          <p class="sub">Preencha <b>ZABBIX_URL</b> e <b>ZABBIX_TOKEN</b> no arquivo <b>backend/.env</b> do servidor e reinicie o sistema. Os e-mails de alerta continuam chegando normalmente enquanto isso.</p></div>`;
+        return;
+      }
+      lista = j.notificacoes;
+      aviso.hidden = !j.aviso; aviso.textContent = j.aviso || '';
+      document.getElementById('atualizado').textContent = 'Consultado às ' + new Date(j.atualizado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      if (!lista.some(n => n.id === selecionada)) selecionada = lista[0]?.id ?? null;
+      render();
+    } catch (e) {
+      console.error(e);
+      itens.innerHTML = `<p class="vazio erro">${esc(e.message)}</p>`;
+    }
+  }
+
+  document.getElementById('itens').addEventListener('click', ev => {
+    const b = ev.target.closest('.item'); if (!b) return;
+    selecionada = b.dataset.id;
+    history.replaceState(null, '', '#' + selecionada);
+    const n = lista.find(x => x.id === selecionada);
+    if (n && !n.lida) marcarLidas([n.id]); else render();
+    document.querySelector(`.item[data-id="${CSS.escape(selecionada)}"]`)?.focus();
+  });
+  document.getElementById('itens').addEventListener('keydown', ev => {
+    if (!['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
+    const itens = [...document.querySelectorAll('.item')], i = itens.indexOf(document.activeElement);
+    const prox = itens[i + (ev.key === 'ArrowDown' ? 1 : -1)];
+    if (prox) { ev.preventDefault(); prox.click(); }
+  });
+  document.querySelector('.seg').addEventListener('click', ev => {
+    const f = ev.target.dataset.f; if (!f) return;
+    filtro = f;
+    ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === ev.target));
+    render();
+  });
+  document.getElementById('lerTodas').addEventListener('click', () => marcarLidas([], true));
+
+  function iniciarTimer() { clearInterval(timer); timer = setInterval(carregar, 60000); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { clearInterval(timer); timer = null; } else { carregar(); iniciarTimer(); }
+  });
+  carregar(); iniciarTimer();
+</script>
+</body>
+</html>

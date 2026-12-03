@@ -1,19 +1,24 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap');
+
 /* ── Variáveis globais ──────────────────────────────────────────────────────── */
 :root {
-  --bg:     #F4F4F4;
+  --bg:     #F2F3F5;
   --card:   #ffffff;
-  --bd:     #e5e5e5;
+  --bd:     #E2E4E8;
   --red:    #FB6602;
   --blue:   #FB6602;
-  --tx:     #1a1a1a;
-  --mt:     #6E6E6E;
-  --ok:     #10b981;
-  --no:     #ef4444;
-  --cy:     #06b6d4;
-  --mg:     #d946ef;
-  --yw:     #eab308;
-  --bk:     #64748b;
+  --tx:     #1F2633;
+  --mt:     #687082;
+  --ok:     #208A55;
+  --no:     #D5372A;
+  --warn:   #BF7400;
+  --cy:     #0097D7;
+  --mg:     #D6227A;
+  --yw:     #EDB900;
+  --bk:     #2B2F36;
   --accent: #FB6602;
+  --accent-esc: #D95500;
+  --accent-claro: #FFF4EC;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -21,7 +26,9 @@
 body {
   background: var(--bg);
   color: var(--tx);
-  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  font-family: 'Nunito Sans', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
   min-height: 100vh;
 }
 
@@ -109,6 +116,7 @@ body {
 
 /* ── Tema escuro ────────────────────────────────────────────────────────────── */
 [data-theme="dark"] {
+  --accent-claro: rgba(251,102,2,.14);
   --bg:   #0f172a;
   --card: #1e293b;
   --bd:   #334155;

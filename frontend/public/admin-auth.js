@@ -9,12 +9,6 @@
     window.location.replace('https://gestao.laboratoriosobral.com.br/ti/monitor-impressoras');
     return;
   }
-  // Embutido no Gestão: esconde usuário/tema/sair do rodapé do sidebar — o
-  // Gestão já mostra quem está logado, "Sair" aqui não faz sentido no iframe.
-  document.addEventListener('DOMContentLoaded', () => {
-    const rodape = document.querySelector('.sb-footer');
-    if (rodape) rodape.style.display = 'none';
-  });
 })();
 
 // Impressora conectada via USB: sem IP e sem monitoramento pela rede.
@@ -214,66 +208,55 @@ function initClock() {
   setInterval(() => { el.textContent = new Date().toLocaleTimeString('pt-BR'); }, 1000);
 }
 
-function setActiveNav() {
-  const page = window.location.pathname.split('/').pop() || 'admin.html';
-  const map = {
-    'admin.html':'dashboard',
-    'dashboard.html':'dashboard',
-    'dispositivos.html':'impressoras',
-    'cadastrar.html':'impressoras',
-    'tinta.html':'dashboard',
-    'estoque.html':'estoque',
-    'usuarios.html':'usuarios',
-    'relatorios.html':'relatorios'
-  };
-  document.querySelectorAll('.sb-item').forEach(a => {
-    const href = a.getAttribute('href');
-    const perm = map[href];
-    if (perm && !hasPermission(perm)) {
-      a.style.display = 'none';
-      return;
-    }
-    if (href === page) a.classList.add('active');
-  });
+// ── Navegação: faixa laranja no topo, igual em todas as telas ────────────────
+// Único lugar onde o menu é definido. [rótulo, página, permissão, páginas que
+// também acendem o item]
+const MENU = [
+  ['Impressoras',  'admin.html',        'dashboard',   ['tinta.html', 'dashboard.html']],
+  ['Notificações', 'notificacoes.html', 'dashboard',   []],
+  ['Cadastro',     'dispositivos.html', 'impressoras', ['cadastrar.html']],
+  ['Estoque',      'estoque.html',      'estoque',     []],
+  ['Relatórios',   'relatorios.html',   'relatorios',  []],
+  ['Usuários',     'usuarios.html',     'usuarios',    []],
+];
+
+function montarTopo() {
+  if (document.querySelector('.topo')) return;
+  const pagina = window.location.pathname.split('/').pop() || 'admin.html';
+  const itens = MENU.filter(([, , perm]) => hasPermission(perm)).map(([rotulo, href, , extras]) => {
+    const ativo = href === pagina || extras.includes(pagina);
+    const badge = href === 'notificacoes.html' ? ' <span class="n" id="notifBadge" hidden></span>' : '';
+    return `<a href="${href}"${ativo ? ' class="ativo" aria-current="page"' : ''}>${rotulo}${badge}</a>`;
+  }).join('');
+  const topo = document.createElement('header');
+  topo.className = 'topo';
+  topo.innerHTML = `<a class="topo-marca" href="${firstAllowedPage()}">Tinta Branca</a>
+    <nav class="topo-nav" aria-label="Principal">${itens}</nav>
+    <div class="topo-dir"><span id="userLabel"></span><button id="themeBtn" type="button" onclick="toggleTheme()"></button></div>`;
+  document.body.prepend(topo);
+  document.querySelectorAll('.sidebar').forEach(el => el.remove());
+  initUserLabel();
+  updateThemeBtn(document.documentElement.getAttribute('data-theme') || 'light');
+  if (hasPermission('dashboard')) atualizarContadorNotificacoes();
 }
 
-function toggleSidebar() {
-  const sidebar = document.querySelector('.sidebar');
-  const overlay = document.querySelector('.sb-overlay');
-  const isOpen  = sidebar.classList.toggle('open');
-  if (overlay) overlay.classList.toggle('show', isOpen);
-  document.body.style.overflow = isOpen ? 'hidden' : '';
+// Contador de não lidas no item "Notificações" (o servidor guarda 1 min de cache)
+async function atualizarContadorNotificacoes(qtd) {
+  const el = document.getElementById('notifBadge');
+  if (!el) return;
+  if (qtd === undefined) {
+    try {
+      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
+      if (!r.ok) return;
+      qtd = (await r.json()).nao_lidas || 0;
+    } catch { return; }
+  }
+  el.textContent = qtd;
+  el.hidden = !qtd;
 }
 
-function closeSidebar() {
-  document.querySelector('.sidebar')?.classList.remove('open');
-  document.querySelector('.sb-overlay')?.classList.remove('show');
-  document.body.style.overflow = '';
-}
-
-function initMobileNav() {
-  const topbar  = document.querySelector('.main-topbar');
-  const sidebar = document.querySelector('.sidebar');
-  if (!topbar || !sidebar) return;
-
-  const overlay = document.createElement('div');
-  overlay.className = 'sb-overlay';
-  overlay.addEventListener('click', closeSidebar);
-  document.body.appendChild(overlay);
-
-  const btn = document.createElement('button');
-  btn.className = 'sb-toggle';
-  btn.innerHTML = '&#9776;';
-  btn.setAttribute('aria-label', 'Abrir menu');
-  btn.addEventListener('click', toggleSidebar);
-  topbar.insertBefore(btn, topbar.firstChild);
-
-  sidebar.querySelectorAll('.sb-item').forEach(a => {
-    a.addEventListener('click', closeSidebar);
-  });
-}
-
-document.addEventListener('DOMContentLoaded', initMobileNav);
+// Mantido com o nome antigo: todas as telas já chamam setActiveNav()
+function setActiveNav() { montarTopo(); }
 
 function initTheme() {
   const saved = localStorage.getItem('ic_theme') || 'light';
@@ -291,5 +274,5 @@ function toggleTheme() {
 
 function updateThemeBtn(theme) {
   const btn = document.getElementById('themeBtn');
-  if (btn) btn.textContent = theme === 'dark' ? '☀️ Claro' : '🌙 Escuro';
+  if (btn) btn.textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
 }

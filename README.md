@@ -4,7 +4,8 @@ Sistema web para cadastro, monitoramento e administracao de impressoras em rede.
 
 ## Funcionalidades
 
-- Dashboard com indicadores de total de impressoras, online, offline e suprimentos em alerta.
+- Tela de impressoras em lista e detalhe: lista por setor ou por situação e, ao lado, a ficha da impressora com níveis, previsão, estoque, alertas e notificações.
+- Aba Notificações: mostra os alertas que o Zabbix gera para as impressoras (os mesmos que vão por e-mail), com filtros e marcação de lidas por usuário. Configuração em `ZABBIX_URL` / `ZABBIX_TOKEN` (ver `.env.example` e `zabbix/README.md`).
 - Cadastro de impressoras com fabricante, modelo/setor, IP, localizacao, comunidade SNMP, tipo e material do suprimento.
 - Monitoramento de niveis de tinta/toner por impressora.
 - Controle de estoque de suprimentos.
@@ -21,6 +22,7 @@ monitor-impressoras/
   backend/
     server.js          # API Express, banco SQLite, autenticacao, rotas e relatorios
     lib/
+      zabbix.js              # Leitura das notificações do Zabbix (somente leitura)
       leitura-impressora.js  # Leitura das impressoras: SNMP, paginas internas HP, presenca na rede
       analise-historico.js   # Leitura parada, previsao de fim do toner, consumo, expediente
       pdf.js                 # Gerador de PDF minimo para envio de impressao
@@ -32,7 +34,8 @@ monitor-impressoras/
     Dockerfile         # Imagem Docker da aplicacao
   frontend/
     public/            # Telas HTML, CSS e JS estaticos
-  docs/                # Documentacao e materiais gerados
+  docs/                # Documentacao e materiais gerados (docs/layouts: propostas de visual)
+  zabbix/              # Template, scripts e documentacao do monitoramento no Zabbix
   docker-compose.yml   # Execucao via Docker Compose
   run-local-server.cmd # Script Windows para iniciar localmente
 ```

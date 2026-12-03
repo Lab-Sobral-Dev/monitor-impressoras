@@ -3,227 +3,202 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Impressoras Sobral | Dashboard</title>
+  <title>Tinta Branca | Impressoras</title>
   <link rel="stylesheet" href="shared.css">
   <link rel="stylesheet" href="admin.css">
-  <style>
-    .stats { display: grid; grid-template-columns: repeat(4,1fr); gap: 14px; margin-bottom: 24px; }
-    .stat  { background: var(--card); border-radius: 12px; padding: 20px; border-left: 4px solid transparent; box-shadow: 0 1px 3px rgba(0,0,0,.06); display: flex; align-items: center; gap: 14px; }
-    .stat-icon { font-size: 24px; }
-    .stat-lbl  { font-size: 10px; color: var(--mt); text-transform: uppercase; letter-spacing: 1px; }
-    .stat-val  { font-size: 30px; font-weight: 800; line-height: 1; }
-    .stat-val.or { color: var(--accent); } .stat-val.gn { color: var(--ok); }
-    .stat-val.rd { color: var(--no); }     .stat-val.wn { color: #f59e0b; }
-    .card { background: var(--card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.06); margin-bottom: 20px; }
-    .card-head { padding: 14px 20px; border-bottom: 2px solid var(--accent); display: flex; justify-content: space-between; align-items: center; }
-    .card-head h4 { font-size: 14px; font-weight: 800; }
-    .card-head a  { font-size: 11px; color: var(--accent); font-weight: 600; text-decoration: none; }
-    .alert-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--bd); gap: 12px; cursor: pointer; transition: background .15s; }
-    .alert-row:last-child { border-bottom: none; }
-    .alert-row:hover { background: rgba(251,102,2,.04); }
-    .alert-info strong { font-size: 13px; display: block; }
-    .alert-info span   { font-size: 11px; color: var(--mt); margin-top: 2px; display: block; }
-    /* Modal de detalhe do alerta */
-    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 1000; opacity: 0; pointer-events: none; transition: opacity .2s; padding: 16px; }
-    .modal-overlay.open { opacity: 1; pointer-events: all; }
-    .modal-alerta { background: var(--card); border-radius: 16px; padding: 28px; width: 100%; max-width: 420px; transform: translateY(14px); transition: transform .2s; box-shadow: 0 20px 60px rgba(0,0,0,.14); }
-    .modal-overlay.open .modal-alerta { transform: translateY(0); }
-    .modal-setor { font-size: 22px; font-weight: 900; color: var(--tx); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
-    .modal-ip    { font-size: 13px; color: var(--accent); font-weight: 600; margin-bottom: 16px; font-family: monospace; }
-    .modal-problema { background: rgba(239,68,68,.07); border: 1px solid rgba(239,68,68,.2); border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; }
-    .modal-problema-titulo { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--no); letter-spacing: .5px; margin-bottom: 8px; }
-    .modal-problema-itens { font-size: 13px; color: var(--tx); line-height: 1.7; }
-    .modal-btn-fechar { width: 100%; background: var(--accent); color: #fff; border: none; padding: 11px; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; transition: filter .2s; }
-    .modal-btn-fechar:hover { filter: brightness(1.08); }
-    .alert-ok  { padding: 24px; text-align: center; color: var(--ok); font-size: 13px; }
-    .dev-row   { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--bd); gap: 10px; flex-wrap: wrap; }
-    .dev-row:last-child { border-bottom: none; }
-    .dev-info strong { font-size: 13px; display: block; }
-    .dev-info span   { font-size: 11px; color: var(--mt); margin-top: 2px; display: block; }
-    @media (max-width: 900px) { .stats { grid-template-columns: repeat(2,1fr); } }
-    @media (max-width: 480px)  { .stats { grid-template-columns: 1fr; } }
-    @media (max-width: 768px) {
-      .alert-row { flex-wrap: wrap; padding: 10px 14px; }
-      .modal-alerta { border-radius: 14px 14px 0 0; position: fixed; bottom: 0; left: 0; right: 0; max-width: 100%; padding: 20px; }
-      .modal-overlay { align-items: flex-end; padding: 0; }
-    }
-  </style>
+  <link rel="stylesheet" href="lista-detalhe.css">
 </head>
 <body>
 <script src="admin-auth.js"></script>
 <script>requirePermission('dashboard'); initTheme();</script>
 
-<div class="modal-overlay" id="modalAlerta" onclick="if(event.target===this)fecharModalAlerta()">
-  <div class="modal-alerta">
-    <div class="modal-setor" id="malSetor"></div>
-    <div class="modal-ip"    id="malIp"></div>
-    <div class="modal-problema">
-      <div class="modal-problema-titulo">Problema identificado</div>
-      <div class="modal-problema-itens" id="malProblema"></div>
+<div class="vista">
+  <aside class="col">
+    <div class="col-topo">
+      <div class="resumo" id="resumo" aria-live="polite"></div>
+      <input id="busca" type="search" placeholder="Buscar setor, modelo, IP ou série" aria-label="Buscar impressora">
+      <div class="seg" role="group" aria-label="Agrupar a lista">
+        <button type="button" data-g="setor" aria-pressed="true">Por setor</button>
+        <button type="button" data-g="situacao" aria-pressed="false">Por situação</button>
+      </div>
     </div>
-    <button class="modal-btn-fechar" onclick="fecharModalAlerta()">Fechar</button>
-  </div>
-</div>
-
-<aside class="sidebar">
-  <div class="sb-brand">
-    <div class="sb-dot"></div>
-    <div><strong>Impressoras Sobral</strong><span>Gerenciamento de rede</span></div>
-  </div>
-  <nav class="sb-nav">
-    <a href="admin.html"        class="sb-item">📊 Dashboard</a>
-    <a href="dispositivos.html" class="sb-item">🖨️ Dispositivos</a>
-    <a href="cadastrar.html"    class="sb-item">➕ Cadastrar</a>
-    <a href="tinta.html"        class="sb-item">🖋️ Níveis de Tinta</a>
-    <a href="estoque.html"      class="sb-item">📦 Estoque</a>
-    <a href="usuarios.html"     class="sb-item">👥 Usuários</a>
-    <a href="relatorios.html"   class="sb-item">📈 Relatórios</a>
-  </nav>
-  <div class="sb-footer">
-    <div class="sb-user">
-      <div class="sb-avatar">👤</div>
-      <div><strong id="userLabel">—</strong><span>Administrador</span></div>
-    </div>
-    <button id="themeBtn" class="sb-theme" onclick="toggleTheme()">🌙 Escuro</button>
-    <button class="sb-logout" onclick="logout()">Sair</button>
-  </div>
-</aside>
-
-<div class="main-wrap">
-  <div class="main-topbar">
-    <span class="main-title">📊 Dashboard</span>
-    <span id="clock" class="main-clock"></span>
-  </div>
-  <main class="main-content">
-  <div class="stats">
-    <div class="stat" style="border-left-color:var(--accent)">
-      <div class="stat-icon">🖨️</div>
-      <div><div class="stat-lbl">Total</div><div class="stat-val or" id="stat-total">—</div></div>
-    </div>
-    <div class="stat" style="border-left-color:var(--ok)">
-      <div class="stat-icon">🟢</div>
-      <div><div class="stat-lbl">Online</div><div class="stat-val gn" id="stat-online">—</div></div>
-    </div>
-    <div class="stat" style="border-left-color:var(--no)">
-      <div class="stat-icon">🔴</div>
-      <div><div class="stat-lbl">Offline</div><div class="stat-val rd" id="stat-offline">—</div></div>
-    </div>
-    <div class="stat" style="border-left-color:#f59e0b">
-      <div class="stat-icon">⚠️</div>
-      <div><div class="stat-lbl">Tinta Baixa</div><div class="stat-val wn" id="stat-baixa">—</div></div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-head"><h4>⚠️ Alertas</h4></div>
-    <div id="alertas-body"><div style="padding:24px;text-align:center;color:var(--mt);font-size:13px">Carregando...</div></div>
-  </div>
-
-  <div class="card">
-    <div class="card-head">
-      <h4>🖨️ Impressoras Recentes</h4>
-      <a href="dispositivos.html">Ver todas →</a>
-    </div>
-    <div id="recentes-body"><div style="padding:24px;text-align:center;color:var(--mt);font-size:13px">Carregando...</div></div>
-  </div>
-  </main>
+    <div class="itens" id="itens" role="listbox" aria-label="Impressoras"><p class="vazio">Carregando…</p></div>
+  </aside>
+  <section class="det" id="det" aria-live="polite"></section>
 </div>
 
 <script>
-  initUserLabel(); initClock(); setActiveNav();
+  setActiveNav();
 
   const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
+  let dados = [], notifs = [], selecionada = Number(location.hash.slice(1)) || null, grupo = 'setor', timer = null;
 
-  function abrirAlerta(el) {
-    const d = JSON.parse(decodeURIComponent(el.dataset.alerta));
-    document.getElementById('malSetor').textContent    = '📍 ' + (d.localizacao || d.ip);
-    document.getElementById('malIp').textContent       = d.nome + ' · ' + d.ip;
-    document.getElementById('malProblema').textContent = d.motivos.join('\n');
-    document.getElementById('modalAlerta').classList.add('open');
+  // Situação para a tela: erro (fora da rede), aviso (algo pede atenção), usb, ok
+  const ROTULO = { erro: 'Fora da rede', aviso: 'Atenção', usb: 'USB', ok: 'Normal' };
+  const PESO = { erro: 0, aviso: 1, ok: 2, usb: 3 };
+
+  function motivos(p) {
+    const m = [];
+    if (estaOffline(p)) m.push(['Sem sinal', 'Não responde na rede: desligada, sem cabo ou mudou de IP.']);
+    if (semLeituraSNMP(p)) m.push(['Sem leitura SNMP', 'Ligada na rede, mas não responde ao SNMP. Verifique se o SNMP está ativo ou se o IP é de outro aparelho.']);
+    if (p.aparelho_divergente) m.push(['Aparelho diferente do cadastrado', `No IP está ${p.modelo_detectado || 'outro aparelho'} (série ${p.serie_detectada}); o cadastro tem a série ${p.numero_serie}. Atualize o cadastro.`]);
+    if (tintaCritica(p)) m.push(['Tinta crítica', coresCriticas(p).map(s => `${s.nome} ${s.percentual}%`).join(', ')]);
+    const acabando = previsoesProximas(p);
+    if (acabando.length) m.push(['Acabando em breve', acabando.map(([cor]) => `${cor} ${textoPrevisao(p, cor)}`).join(', ')]);
+    const semEstoque = p.online ? semReposicao(p) : [];
+    if (semEstoque.length) m.push(['Sem reposição no estoque', semEstoque.join(', ')]);
+    if (p.leitura_suspeita) m.push(['Leitura não confiável', avisoLeituraSuspeita(p)]);
+    return m;
+  }
+  function estado(p) {
+    if (ehUSB(p)) return 'usb';
+    if (estaOffline(p)) return 'erro';
+    return motivos(p).length ? 'aviso' : 'ok';
+  }
+  function corDoSuprimento(nome) {
+    const n = (nome || '').toLowerCase();
+    if (/ciano|cyan/.test(n)) return 'var(--cy)';
+    if (/magenta/.test(n)) return 'var(--mg)';
+    if (/amarelo|yellow/.test(n)) return 'var(--yw)';
+    if (/preto|black/.test(n)) return 'var(--bk)';
+    return '#8C96A8';
+  }
+  const menorNivel = p => (p.suprimentos || []).reduce((m, s) => Math.min(m, s.percentual), 101);
+  const setor = p => p.localizacao || 'Sem setor';
+
+  function renderLista() {
+    const q = document.getElementById('busca').value.toLowerCase();
+    const vis = dados.filter(p => `${setor(p)} ${p.modelo || ''} ${p.nome || ''} ${enderecoImpressora(p)} ${p.numero_serie || ''}`.toLowerCase().includes(q));
+    const chave = p => grupo === 'setor' ? setor(p) : ROTULO[estado(p)];
+    vis.sort((a, b) => grupo === 'setor'
+      ? setor(a).localeCompare(setor(b), 'pt') || PESO[estado(a)] - PESO[estado(b)]
+      : PESO[estado(a)] - PESO[estado(b)] || setor(a).localeCompare(setor(b), 'pt'));
+    const grupos = {};
+    vis.forEach(p => (grupos[chave(p)] ??= []).push(p));
+
+    const n = e => dados.filter(p => estado(p) === e).length;
+    document.getElementById('resumo').innerHTML =
+      `<span><b>${dados.length}</b> impressoras</span><span class="r-erro"><b>${n('erro')}</b> fora da rede</span><span class="r-aviso"><b>${n('aviso')}</b> com atenção</span>`;
+
+    document.getElementById('itens').innerHTML = Object.entries(grupos).map(([g, ps]) =>
+      `<div class="grupo">${esc(g)}</div>` + ps.map(p => {
+        const m = menorNivel(p), mot = motivos(p)[0];
+        return `<button type="button" class="item ${estado(p)}" role="option" data-id="${p.id}" aria-selected="${p.id === selecionada}">
+          <span class="ponto" aria-hidden="true"></span>
+          <span><b>${esc(grupo === 'setor' ? (p.modelo || p.nome) : setor(p))}</b><small>${esc(enderecoImpressora(p))}${mot ? ' · ' + esc(mot[0]) : ''}</small></span>
+          <span class="min ${m <= NIVEL_CRITICO ? 'baixo' : ''}">${m <= 100 && p.online ? m + '%' : ''}</span></button>`;
+      }).join('')).join('') || '<p class="vazio">Nenhuma impressora encontrada.</p>';
   }
 
-  function fecharModalAlerta() {
-    document.getElementById('modalAlerta').classList.remove('open');
+  function renderDetalhe() {
+    const det = document.getElementById('det');
+    const p = dados.find(x => x.id === selecionada);
+    if (!p) { det.innerHTML = `<div class="det-vazio">${dados.length ? 'Escolha uma impressora na lista.' : 'Nenhuma impressora cadastrada.'}</div>`; return; }
+    const e = estado(p), sup = p.suprimentos || [], mot = motivos(p);
+    const daImp = notifs.filter(n => p.ip && n.ip === p.ip).slice(0, 6);
+    det.innerHTML = `
+      <div class="det-topo">
+        <div><h1>${esc(setor(p))}</h1><div class="sub">${esc(p.modelo || p.nome || '')} · ${esc(enderecoImpressora(p))}</div></div>
+        <span class="estado ${e}">${ROTULO[e]}</span>
+      </div>
+      ${mot.map(([t, d]) => `<div class="caixa ${e === 'erro' ? 'erro' : 'aviso'}"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('')}
+      <div class="blocos">
+        <div class="bloco"><h2>Tinta e toner</h2>
+          ${sup.length ? sup.map(s => `
+            <div class="nv ${s.percentual <= NIVEL_CRITICO ? 'baixo' : ''}">
+              <span>${esc(s.nome)}</span>
+              <div class="t" role="progressbar" aria-label="${esc(s.nome)}" aria-valuenow="${s.percentual}" aria-valuemin="0" aria-valuemax="100"><i style="width:${s.percentual}%;background:${corDoSuprimento(s.nome)}"></i></div>
+              <b>${s.percentual}%</b>
+              <small>${[textoPrevisao(p, s.nome), ehUSB(p) ? '' : `${estoqueDaCor(p, s.nome)} no estoque`].filter(Boolean).join(' · ')}</small>
+            </div>`).join('') : `<p class="sub">${esc(motivoSemDados(p))}</p>`}
+          ${avisoSuprimentoParcial(p) ? `<p class="sub nota">${esc(avisoSuprimentoParcial(p))}</p>` : ''}
+        </div>
+        <div class="bloco"><h2>Ficha</h2><dl>
+          <dt>Setor</dt><dd>${esc(setor(p))}</dd>
+          <dt>Fabricante</dt><dd>${esc(p.nome || '–')}</dd>
+          <dt>Modelo</dt><dd>${esc(p.modelo || '–')}</dd>
+          <dt>Endereço</dt><dd>${esc(enderecoImpressora(p) || '–')}</dd>
+          <dt>Nº de série</dt><dd>${esc(p.numero_serie || '–')}</dd>
+          <dt>Tipo</dt><dd>${esc([p.tipo, p.material].filter(Boolean).join(', ') || '–')}</dd>
+          <dt>Lida às</dt><dd>${horaLeitura(p)}</dd></dl></div>
+        <div class="bloco largo"><h2>Notificações desta impressora</h2>
+          ${daImp.length ? `<ul class="hist">${daImp.map(n => `<li class="${n.situacao}"><time>${dataCurta(n.inicio)}</time><span><b>${esc(n.titulo)}</b>${n.situacao === 'resolvida' ? ' · resolvida' : ''}</span></li>`).join('')}</ul>
+            <a class="link" href="notificacoes.html">Ver todas as notificações</a>` : '<p class="sub">Nenhuma notificação nos últimos 30 dias.</p>'}
+        </div>
+      </div>
+      <div class="acoes">
+        ${temInterfaceWeb(p) ? `<a class="bt pri" href="http://${esc(p.ip)}" target="_blank" rel="noopener">Abrir página da impressora</a>` : ''}
+        ${hasPermission('impressoras') ? `<a class="bt" href="dispositivos.html?editar=${p.id}">Editar cadastro</a>` : ''}
+        <button type="button" class="bt" id="btLer">Ler agora</button>
+      </div>`;
+    document.getElementById('btLer').onclick = () => carregar(true);
   }
 
-  async function carregar() {
+  function dataCurta(isoStr) {
+    const d = new Date(isoStr), hoje = new Date();
+    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === hoje.toDateString()) return `Hoje, ${hora}`;
+    const ontem = new Date(hoje); ontem.setDate(hoje.getDate() - 1);
+    if (d.toDateString() === ontem.toDateString()) return `Ontem, ${hora}`;
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + hora;
+  }
+
+  async function carregar(forcar = false) {
+    const bt = document.getElementById('btLer');
+    if (bt) { bt.disabled = true; bt.textContent = 'Lendo…'; }
     try {
-      const [resDash, resImps] = await Promise.all([
-        fetch('/api/dashboard', { headers: authHeaders() }),
-        fetch('/api/impressoras', { headers: authHeaders() })
-      ]);
-      const dash = await resDash.json();
-      const imps = await resImps.json();
-
-      document.getElementById('stat-total').textContent   = dash.length;
-      document.getElementById('stat-online').textContent  = dash.filter(p => p.online).length;
-      document.getElementById('stat-offline').textContent = dash.filter(estaOffline).length;
-      document.getElementById('stat-baixa').textContent   = dash.filter(tintaCritica).length;
-
-      const alertas   = dash.filter(p => estaOffline(p) || semLeituraSNMP(p) || tintaCritica(p) || p.aparelho_divergente || p.leitura_suspeita || previsoesProximas(p).length);
-      const alertasEl = document.getElementById('alertas-body');
-      if (!alertas.length) {
-        alertasEl.innerHTML = '<div class="alert-ok">✓ Tudo funcionando normalmente</div>';
-      } else {
-        alertasEl.innerHTML = alertas.map(p => {
-          const motivos = [];
-          if (estaOffline(p))    motivos.push('Sem sinal: desligada ou fora da rede');
-          if (semLeituraSNMP(p)) motivos.push('Ligada, mas sem leitura SNMP (verifique SNMP/comunidade ou se o IP é de outro aparelho)');
-          if (p.aparelho_divergente) {
-            motivos.push(`Aparelho diferente do cadastrado: no IP está ${p.modelo_detectado || 'outro aparelho'} (série ${p.serie_detectada}); o cadastro tem a série ${p.numero_serie}. Atualize em Dispositivos.`);
-          }
-          if (p.leitura_suspeita) {
-            const r = p.leitura_suspeita;
-            motivos.push(`Leitura não confiável: nível parado há ${r.dias} dias com ${Number(r.paginas).toLocaleString('pt-BR')} páginas impressas`);
-          }
-          const acabando = previsoesProximas(p);
-          if (acabando.length) {
-            motivos.push('Previsão: ' + acabando.map(([cor, dias]) => `${cor} ${textoPrevisao(p, cor)}`).join(', '));
-          }
-          if (tintaCritica(p)) {
-            const cores = coresCriticas(p).map(s=>s.nome+' '+s.percentual+'%').join(', ');
-            motivos.push('Tinta crítica: ' + cores);
-          }
-          const semEstoque = p.online ? semReposicao(p) : [];
-          if (semEstoque.length) motivos.push('Sem reposição no estoque: ' + semEstoque.join(', '));
-          const dadosAlerta = encodeURIComponent(JSON.stringify({
-            nome: p.nome || p.modelo,
-            ip: p.ip,
-            localizacao: p.localizacao || '',
-            motivos,
-            online: p.online
-          }));
-          return `<div class="alert-row" onclick="abrirAlerta(this)" data-alerta="${dadosAlerta}" title="Clique para ver detalhes do setor">
-            <div class="alert-info">
-              <strong>${esc(p.nome || p.modelo)}</strong>
-              <span>${esc(p.ip)}${p.localizacao ? ' · 📍 '+esc(p.localizacao) : ''}</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px">
-              <span style="font-size:11px;color:var(--mt)">${esc(motivos.join(' / '))}</span>
-              ${seloSituacao(p)}
-            </div>
-          </div>`;
-        }).join('');
+      const res = await fetch('/api/dashboard' + (forcar ? '?atualizar=1' : ''), { headers: authHeaders() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      dados = await res.json();
+      if (!dados.some(p => p.id === selecionada)) {
+        selecionada = [...dados].sort((a, b) => PESO[estado(a)] - PESO[estado(b)])[0]?.id ?? null;
       }
-
-      const recentes   = [...imps].sort((a,b) => b.id - a.id).slice(0, 5);
-      const recentesEl = document.getElementById('recentes-body');
-      if (!recentes.length) {
-        recentesEl.innerHTML = '<div style="padding:24px;text-align:center;color:var(--mt);font-size:13px">Nenhuma impressora cadastrada.</div>';
-      } else {
-        recentesEl.innerHTML = recentes.map(p => `
-          <div class="dev-row">
-            <div class="dev-info">
-              <strong>${esc(p.modelo || p.nome)}</strong>
-              <span>${esc(enderecoImpressora(p))}${p.localizacao ? ' · '+esc(p.localizacao) : ''}</span>
-            </div>
-            <span style="font-size:11px;color:var(--mt)">${esc(p.fabricante||'')}</span>
-          </div>`).join('');
-      }
-    } catch(e) { console.error(e); }
+      renderLista(); renderDetalhe();
+    } catch (e) {
+      console.error(e);
+      document.getElementById('itens').innerHTML = '<p class="vazio erro">Não foi possível carregar as impressoras. Verifique a conexão com o servidor e clique em "Ler agora".</p>';
+    }
   }
 
-  carregar();
+  async function carregarNotificacoes() {
+    try {
+      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
+      if (!r.ok) return;
+      const j = await r.json();
+      notifs = j.notificacoes || [];
+      atualizarContadorNotificacoes(j.nao_lidas || 0);
+      renderDetalhe();
+    } catch { /* a ficha funciona sem as notificações */ }
+  }
+
+  document.getElementById('itens').addEventListener('click', ev => {
+    const b = ev.target.closest('.item'); if (!b) return;
+    selecionada = Number(b.dataset.id);
+    history.replaceState(null, '', '#' + selecionada);
+    renderLista(); renderDetalhe();
+    document.querySelector(`.item[data-id="${selecionada}"]`)?.focus();
+    if (window.matchMedia('(max-width: 860px)').matches) document.getElementById('det').scrollIntoView({ behavior: 'smooth' });
+  });
+  document.getElementById('itens').addEventListener('keydown', ev => {
+    if (!['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
+    const itens = [...document.querySelectorAll('.item')], i = itens.indexOf(document.activeElement);
+    const prox = itens[i + (ev.key === 'ArrowDown' ? 1 : -1)];
+    if (prox) { ev.preventDefault(); prox.click(); }
+  });
+  document.getElementById('busca').addEventListener('input', renderLista);
+  document.querySelector('.seg').addEventListener('click', ev => {
+    const g = ev.target.dataset.g; if (!g) return;
+    grupo = g;
+    ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === ev.target));
+    renderLista();
+  });
+
+  function iniciarTimer() { clearInterval(timer); timer = setInterval(carregar, 30000); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { clearInterval(timer); timer = null; } else { carregar(); iniciarTimer(); }
+  });
+
+  carregar(); carregarNotificacoes(); iniciarTimer();
 </script>
 </body>
 </html>
