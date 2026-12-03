@@ -1,0 +1,317 @@
+zabbix_export:
+  version: '7.2'
+  template_groups:
+    - uuid: 'UUID:grp'
+      name: Templates/Printers
+  templates:
+    - uuid: 'UUID:tpl'
+      template: 'Impressora SNMP Printer-MIB'
+      name: 'Impressora SNMP (Printer-MIB)'
+      description: 'Impressoras de rede via Printer-MIB (RFC 3805) e HOST-RESOURCES-MIB. Funciona em SNMPv1 e v2c (definido na interface do host). Nivel de suprimentos, status, erros, contador de paginas e inventario automatico (modelo, serie, MAC).'
+      groups:
+        - name: Templates/Printers
+      macros:
+        - macro: '{$PRINTER.SUPPLY.WARN}'
+          value: '10'
+          description: 'Nivel (%) de suprimento para alerta de Aviso'
+        - macro: '{$PRINTER.SUPPLY.CRIT}'
+          value: '2'
+          description: 'Nivel (%) de suprimento para alerta Alto'
+        - macro: '{$PRINTER.NODATA}'
+          value: '10m'
+          description: 'Tempo sem resposta SNMP para considerar a impressora fora do ar'
+      valuemaps:
+        - uuid: 'UUID:vm-printer-status'
+          name: 'hrPrinterStatus'
+          mappings:
+            - { value: '1', newvalue: 'Outro' }
+            - { value: '2', newvalue: 'Desconhecido' }
+            - { value: '3', newvalue: 'Ociosa' }
+            - { value: '4', newvalue: 'Imprimindo' }
+            - { value: '5', newvalue: 'Aquecendo' }
+        - uuid: 'UUID:vm-device-status'
+          name: 'hrDeviceStatus'
+          mappings:
+            - { value: '1', newvalue: 'Desconhecido' }
+            - { value: '2', newvalue: 'Funcionando' }
+            - { value: '3', newvalue: 'Aviso' }
+            - { value: '4', newvalue: 'Testando' }
+            - { value: '5', newvalue: 'Parada' }
+      items:
+        - uuid: 'UUID:it-model'
+          name: 'Modelo'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.25.3.2.1.3.1'
+          key: printer.model
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          inventory_link: MODEL
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters: ['1d']
+          tags:
+            - { tag: component, value: inventario }
+        - uuid: 'UUID:it-serial'
+          name: 'Numero de serie'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.43.5.1.1.17.1'
+          key: printer.serial
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          inventory_link: SERIALNO_A
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters: ['1d']
+          tags:
+            - { tag: component, value: inventario }
+          triggers:
+            - uuid: 'UUID:tr-serial-changed'
+              expression: 'change(/Impressora SNMP Printer-MIB/printer.serial)=1 and length(last(/Impressora SNMP Printer-MIB/printer.serial))>0'
+              name: 'Equipamento trocado: numero de serie mudou para {ITEM.LASTVALUE1}'
+              priority: INFO
+              manual_close: 'YES'
+              description: 'O numero de serie lido no IP mudou. Confira setor/observacoes do host.'
+        - uuid: 'UUID:it-sysname'
+          name: 'Nome SNMP'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.1.5.0'
+          key: printer.sysname
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          inventory_link: NAME
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters: ['1d']
+          tags:
+            - { tag: component, value: inventario }
+        - uuid: 'UUID:it-mac'
+          name: 'Endereco MAC'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.2.2.1.6]'
+          key: printer.mac
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          inventory_link: MACADDRESS_A
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var lines = value.split('\n');
+                  for (var i = 0; i < lines.length; i++) {
+                    var m = lines[i].match(/=\s*[A-Za-z-]+:\s*"?([0-9A-Fa-f]{1,2}(?:[: ][0-9A-Fa-f]{1,2}){5})\b/);
+                    if (m) {
+                      var p = m[1].split(/[: ]/).map(function (x) { return ('0' + x).slice(-2).toUpperCase(); });
+                      if (p.join('') !== '000000000000') return p.join(':');
+                    }
+                  }
+                  return '';
+            - type: MATCHES_REGEX
+              parameters: ['^([0-9A-F]{2}:){5}[0-9A-F]{2}$']
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters: ['1d']
+          tags:
+            - { tag: component, value: inventario }
+        - uuid: 'UUID:it-pages'
+          name: 'Contador de paginas'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.43.10.2.1.4.1.1'
+          key: printer.pages
+          delay: 15m
+          units: '!pag'
+          tags:
+            - { tag: component, value: uso }
+        - uuid: 'UUID:it-status'
+          name: 'Status da impressora'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.25.3.5.1.1.1'
+          key: printer.status
+          delay: 1m
+          valuemap: { name: hrPrinterStatus }
+          tags:
+            - { tag: component, value: status }
+          triggers:
+            - uuid: 'UUID:tr-nodata'
+              expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1'
+              name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})'
+              priority: AVERAGE
+              description: 'Impressora desligada, sem rede ou com IP alterado.'
+        - uuid: 'UUID:it-devstatus'
+          name: 'Estado do dispositivo'
+          type: SNMP_AGENT
+          snmp_oid: '1.3.6.1.2.1.25.3.2.1.5.1'
+          key: printer.device.status
+          delay: 1m
+          valuemap: { name: hrDeviceStatus }
+          tags:
+            - { tag: component, value: status }
+        - uuid: 'UUID:it-errors'
+          name: 'Erros detectados (codigo)'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.25.3.5.1.2]'
+          key: printer.errors
+          delay: 1m
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var b = [];
+                  value = value.split('\n')[0];
+                  var h = value.match(/(?:Hex-STRING|BITS):\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2})*)/);
+                  if (h) {
+                    b = h[1].split(/\s+/).map(function (x) { return parseInt(x, 16); });
+                  } else {
+                    var s = value.match(/STRING:\s*"([\s\S]*)"/);
+                    if (s) { for (var i = 0; i < s[1].length; i++) b.push(s[1].charCodeAt(i) & 255); }
+                    else if (!/(?:STRING|BITS):\s*$/.test(value)) throw 'Formato inesperado: ' + value;
+                  }
+                  return ((b[0] || 0) << 8) | (b[1] || 0);
+          tags:
+            - { tag: component, value: status }
+          triggers:
+            - uuid: 'UUID:tr-nopaper'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),16388)<>0'
+              name: 'Sem papel'
+              priority: AVERAGE
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-jam'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),1024)<>0'
+              name: 'Papel atolado'
+              priority: AVERAGE
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-door'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),2048)<>0'
+              name: 'Tampa aberta'
+              priority: AVERAGE
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-notoner'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),4096)<>0'
+              name: 'Toner/tinta esgotado (informado pela impressora)'
+              priority: HIGH
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-lowtoner'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),8192)<>0'
+              name: 'Toner/tinta baixo (informado pela impressora)'
+              priority: WARNING
+              dependencies:
+                - { name: 'Toner/tinta esgotado (informado pela impressora)', expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),4096)<>0' }
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-offline'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),512)<>0'
+              name: 'Impressora em modo offline'
+              priority: AVERAGE
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-service'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),258)<>0'
+              name: 'Impressora solicita manutencao'
+              priority: WARNING
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-missing'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),224)<>0'
+              name: 'Suprimento ou bandeja ausente'
+              priority: AVERAGE
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+            - uuid: 'UUID:tr-outfull'
+              expression: 'bitand(last(/Impressora SNMP Printer-MIB/printer.errors),8)<>0'
+              name: 'Bandeja de saida cheia'
+              priority: WARNING
+              dependencies:
+                - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+        - uuid: 'UUID:it-errors-text'
+          name: 'Erros detectados'
+          type: DEPENDENT
+          key: printer.errors.text
+          delay: '0'
+          value_type: CHAR
+          trends: '0'
+          master_item: { key: printer.errors }
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var v = parseInt(value, 10), r = [];
+                  [[32768, 'Pouco papel'], [16384, 'Sem papel'], [8192, 'Toner/tinta baixo'], [4096, 'Toner/tinta esgotado'],
+                   [2048, 'Tampa aberta'], [1024, 'Papel atolado'], [512, 'Offline'], [256, 'Requer manutencao'],
+                   [128, 'Bandeja de entrada ausente'], [64, 'Bandeja de saida ausente'], [32, 'Suprimento ausente'],
+                   [16, 'Bandeja de saida quase cheia'], [8, 'Bandeja de saida cheia'], [4, 'Bandeja de entrada vazia'],
+                   [2, 'Manutencao preventiva atrasada']].forEach(function (x) { if (v & x[0]) r.push(x[1]); });
+                  return r.length ? r.join(', ') : 'Nenhum';
+          tags:
+            - { tag: component, value: status }
+        - uuid: 'UUID:it-supplies-walk'
+          name: 'Suprimentos (dados brutos)'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.43.11.1.1.6.1,1.3.6.1.2.1.43.11.1.1.8.1,1.3.6.1.2.1.43.11.1.1.9.1]'
+          key: printer.supplies.walk
+          delay: 5m
+          history: 1d
+          value_type: TEXT
+          trends: '0'
+          tags:
+            - { tag: component, value: raw }
+      discovery_rules:
+        - uuid: 'UUID:lld-supplies'
+          name: 'Descoberta de suprimentos'
+          type: DEPENDENT
+          key: printer.supplies.discovery
+          delay: '0'
+          master_item: { key: printer.supplies.walk }
+          lifetime: 7d
+          enabled_lifetime_type: DISABLE_NEVER
+          preprocessing:
+            - type: SNMP_WALK_TO_JSON
+              parameters:
+                - '{#SUPPLY}'
+                - '1.3.6.1.2.1.43.11.1.1.6.1'
+                - '1'
+          item_prototypes:
+            - uuid: 'UUID:ip-supply-pct'
+              name: 'Nivel: {#SUPPLY}'
+              type: DEPENDENT
+              key: 'printer.supply.pct[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: '%'
+              master_item: { key: printer.supplies.walk }
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var idx = '{#SNMPINDEX}', lv = null, mx = null;
+                      value.split('\n').forEach(function (l) {
+                        var m = l.match(/1\.3\.6\.1\.2\.1\.43\.11\.1\.1\.(8|9)\.1\.(\d+)\s*=\s*[A-Za-z0-9]+:\s*(-?\d+)/);
+                        if (m && m[2] === idx) { if (m[1] === '8') mx = parseInt(m[3], 10); else lv = parseInt(m[3], 10); }
+                      });
+                      if (lv === null || mx === null || lv < 0 || mx <= 0) return -1;
+                      return Math.min(100, Math.round(lv * 1000 / mx) / 10);
+                - type: IN_RANGE
+                  parameters: ['0', '100']
+                  error_handler: DISCARD_VALUE
+              tags:
+                - { tag: component, value: suprimento }
+                - { tag: suprimento, value: '{#SUPPLY}' }
+              trigger_prototypes:
+                - uuid: 'UUID:tp-supply-crit'
+                  expression: 'last(/Impressora SNMP Printer-MIB/printer.supply.pct[{#SNMPINDEX}])<={$PRINTER.SUPPLY.CRIT}'
+                  name: '{#SUPPLY} acabando ({ITEM.LASTVALUE1})'
+                  priority: HIGH
+                  dependencies:
+                    - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }
+                - uuid: 'UUID:tp-supply-warn'
+                  expression: 'last(/Impressora SNMP Printer-MIB/printer.supply.pct[{#SNMPINDEX}])<={$PRINTER.SUPPLY.WARN}'
+                  name: '{#SUPPLY} baixo ({ITEM.LASTVALUE1})'
+                  priority: WARNING
+                  dependencies:
+                    - { name: '{#SUPPLY} acabando ({ITEM.LASTVALUE1})', expression: 'last(/Impressora SNMP Printer-MIB/printer.supply.pct[{#SNMPINDEX}])<={$PRINTER.SUPPLY.CRIT}' }
+                    - { name: 'Impressora fora do ar (sem resposta SNMP ha {$PRINTER.NODATA})', expression: 'nodata(/Impressora SNMP Printer-MIB/printer.status,{$PRINTER.NODATA})=1' }

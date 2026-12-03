@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo A · Triagem</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --fundo: #F3F4F6; --papel: #FFFFFF; --linha: #E2E5EA; --texto: #1C2430; --apagado: #667085;
+    --laranja: #FB6602; --erro: #C8331E; --aviso: #B86E00; --ok: #1F8A4C; --off: #8A93A3;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: 'IBM Plex Sans', system-ui, sans-serif; background: var(--fundo); color: var(--texto); font-size: 14px; line-height: 1.45; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--laranja); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 28px; padding: 0 28px; height: 54px; background: var(--papel); border-bottom: 3px solid var(--laranja); }
+  .marca { font-weight: 700; font-size: 16px; }
+  header nav { display: flex; gap: 4px; }
+  header nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: var(--apagado); font-weight: 500; }
+  header nav a[aria-current] { color: var(--texto); background: var(--fundo); }
+  .leitura { margin-left: auto; color: var(--apagado); font-size: 13px; }
+
+  .tela { display: grid; grid-template-columns: 360px 1fr; gap: 24px; padding: 24px 28px; align-items: start; }
+
+  /* fila de triagem */
+  .fila h1 { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+  .fila > p { color: var(--apagado); margin-bottom: 16px; }
+  .caso { background: var(--papel); border: 1px solid var(--linha); border-left: 5px solid var(--cor); border-radius: 4px 8px 8px 4px; padding: 14px 16px; margin-bottom: 10px; }
+  .caso.erro { --cor: var(--erro); } .caso.aviso { --cor: var(--aviso); } .caso.off { --cor: var(--off); }
+  .caso strong { display: block; font-size: 15px; }
+  .caso .quem { color: var(--apagado); font-size: 13px; }
+  .caso .fazer { margin-top: 8px; font-size: 13px; }
+  .caso .fazer b { color: var(--cor); font-weight: 600; }
+
+  .eventos { margin-top: 26px; }
+  .eventos h2 { font-size: 15px; margin-bottom: 8px; }
+  .eventos li { list-style: none; display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--linha); font-size: 13px; }
+  .eventos ul { padding: 0; }
+  .eventos time { color: var(--apagado); font-variant-numeric: tabular-nums; }
+
+  /* tabela */
+  .painel { background: var(--papel); border: 1px solid var(--linha); border-radius: 10px; overflow: hidden; }
+  .barra { display: flex; gap: 10px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--linha); flex-wrap: wrap; }
+  .barra input { font: inherit; padding: 7px 12px; border: 1px solid var(--linha); border-radius: 6px; width: 240px; }
+  .chip { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--linha); background: var(--papel); border-radius: 99px; cursor: pointer; color: var(--apagado); }
+  .chip[aria-pressed="true"] { border-color: var(--texto); color: var(--texto); font-weight: 600; }
+  .contagem { margin-left: auto; color: var(--apagado); font-size: 13px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-family: 'IBM Plex Sans Condensed', sans-serif; font-weight: 600; font-size: 13px; color: var(--apagado); padding: 10px 16px; background: #FAFBFC; border-bottom: 1px solid var(--linha); }
+  td { padding: 11px 16px; border-bottom: 1px solid var(--linha); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: #FAFBFC; }
+  .nome { font-weight: 600; }
+  .sub { color: var(--apagado); font-size: 12.5px; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .sit { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+  .sit::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+  .sit.ok { --c: var(--ok); } .sit.aviso { --c: var(--aviso); } .sit.erro { --c: var(--erro); } .sit.off { --c: var(--off); } .sit.semdados { --c: #C9CED6; }
+
+  .niveis { display: flex; gap: 5px; align-items: flex-end; }
+  .nv { width: 34px; }
+  .nv .t { height: 6px; background: #ECEEF2; border-radius: 3px; overflow: hidden; }
+  .nv .t i { display: block; height: 100%; background: var(--c); }
+  .nv span { display: block; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--apagado); margin-top: 2px; }
+  .nv.baixo span { color: var(--erro); font-weight: 600; }
+  .sem { color: var(--apagado); font-size: 12.5px; }
+  td .abrir { font-size: 13px; color: var(--apagado); text-decoration: underline; text-underline-offset: 3px; }
+
+  @media (max-width: 1000px) { .tela { grid-template-columns: 1fr; } .col-pag, .col-ip { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="marca">Tinta Branca</span>
+  <nav aria-label="Principal">
+    <a href="#" aria-current="page">Impressoras</a><a href="#">Estoque</a><a href="#">Relatórios</a><a href="#">Cadastro</a>
+  </nav>
+  <span class="leitura">Lido às 08:14 · atualiza a cada 30 s</span>
+</header>
+
+<div class="tela">
+  <section class="fila" aria-labelledby="t-fila">
+    <h1 id="t-fila">Precisa de você</h1>
+    <p id="resumo-fila"></p>
+    <div id="casos"></div>
+    <div class="eventos">
+      <h2>Últimos acontecimentos</h2>
+      <ul id="eventos"></ul>
+    </div>
+  </section>
+
+  <section class="painel" aria-label="Todas as impressoras">
+    <div class="barra">
+      <input id="busca" type="search" placeholder="Buscar por setor, modelo ou IP" aria-label="Buscar impressora">
+      <div id="chips" role="group" aria-label="Filtrar por setor"></div>
+      <span class="contagem" id="contagem"></span>
+    </div>
+    <table>
+      <thead><tr><th>Impressora</th><th class="col-ip">IP</th><th>Situação</th><th>Tinta e toner</th><th class="num col-pag">Páginas</th><th></th></tr></thead>
+      <tbody id="linhas"></tbody>
+    </table>
+  </section>
+</div>
+
+<script src="dados.js"></script>
+<script>
+  const peso = { erro: 0, off: 1, aviso: 2, semdados: 3, ok: 4 };
+  const rotulo = { ok: 'Normal', aviso: 'Atenção', erro: 'Parada', off: 'Fora da rede', semdados: 'Sem leitura' };
+  const fazer = {
+    61: 'Trocar o toner. Ela não imprime até a troca.',
+    32: 'Separar um toner para a troca.',
+    77: 'Abrir a página da impressora e ver qual peça pede manutenção.',
+    101: 'Verificar se está ligada e com o cabo de rede conectado.',
+    130: 'Conferir no painel da impressora qual IP ela recebeu.',
+    210: 'Reservar o IP no DHCP e refazer a fila nos PCs.',
+  };
+
+  const casos = IMPRESSORAS.filter(i => i.problema).sort((a, b) => peso[a.status] - peso[b.status]);
+  document.getElementById('resumo-fila').textContent = `${casos.length} impressoras com algo pendente, das ${IMPRESSORAS.length} monitoradas.`;
+  document.getElementById('casos').innerHTML = casos.map(i => `
+    <article class="caso ${i.status}">
+      <strong>${i.problema}</strong>
+      <span class="quem">${nomeImp(i)}, ${i.modelo}</span>
+      <p class="fazer"><b>O que fazer:</b> ${fazer[i.oct] || ''}</p>
+    </article>`).join('');
+
+  document.getElementById('eventos').innerHTML = EVENTOS.map(e =>
+    `<li><time>${e.hora}</time><span>${e.oct ? `<b>.${e.oct}</b> ` : ''}${e.texto}</span></li>`).join('');
+
+  const setores = ['Todos', ...new Set(IMPRESSORAS.map(i => i.setor))];
+  let setor = 'Todos';
+  const chips = document.getElementById('chips');
+  chips.innerHTML = setores.map(s => `<button class="chip" aria-pressed="${s === setor}">${s}</button>`).join(' ');
+  chips.addEventListener('click', e => { if (e.target.matches('.chip')) { setor = e.target.textContent; chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === e.target)); render(); } });
+  document.getElementById('busca').addEventListener('input', render);
+
+  function niveis(i) {
+    if (!i.sup.length) return `<span class="sem">${i.nota || 'Sem leitura'}</span>`;
+    return `<div class="niveis">${i.sup.map(x => `<div class="nv ${x.p <= 10 && x.k !== 'mt' ? 'baixo' : ''}" title="${x.nome}: ${x.p}%" style="--c:${x.cor}"><div class="t"><i style="width:${x.p}%"></i></div><span>${x.p}%</span></div>`).join('')}</div>`;
+  }
+  function render() {
+    const q = document.getElementById('busca').value.toLowerCase();
+    const lista = IMPRESSORAS.filter(i => (setor === 'Todos' || i.setor === setor) && `${i.setor} ${i.modelo} ${ip(i)}`.toLowerCase().includes(q))
+      .sort((a, b) => peso[a.status] - peso[b.status] || a.oct - b.oct);
+    document.getElementById('contagem').textContent = `${lista.length} de ${IMPRESSORAS.length}`;
+    document.getElementById('linhas').innerHTML = lista.map(i => `
+      <tr>
+        <td><div class="nome">${nomeImp(i)}</div><div class="sub">${i.modelo}</div></td>
+        <td class="col-ip">${ip(i)}</td>
+        <td><span class="sit ${i.status}">${rotulo[i.status]}</span>${i.problema ? `<div class="sub">${i.problema}</div>` : ''}</td>
+        <td>${niveis(i)}</td>
+        <td class="num col-pag">${i.paginas ? i.paginas.toLocaleString('pt-BR') : '–'}</td>
+        <td><a class="abrir" href="#">Detalhes</a></td>
+      </tr>`).join('');
+  }
+  render();
+</script>
+</body>
+</html>

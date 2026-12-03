@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo B · Tanques por setor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --fundo: #E9EDF1; --papel: #FFFFFF; --linha: #D5DBE2; --texto: #18212B; --apagado: #5F6B7A;
+    --laranja: #FB6602; --erro: #D0341F; --aviso: #C27400; --ok: #23864F; --off: #8B95A5;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: 'Archivo', system-ui, sans-serif; font-stretch: 100%; background: var(--fundo); color: var(--texto); font-size: 14px; line-height: 1.45; }
+  :focus-visible { outline: 2px solid var(--laranja); outline-offset: 2px; }
+
+  header { display: flex; align-items: baseline; gap: 20px; padding: 22px 32px 18px; flex-wrap: wrap; }
+  header h1 { font-size: 30px; font-weight: 800; font-stretch: 112%; letter-spacing: -.01em; }
+  header h1 span { color: var(--laranja); }
+  .estado { display: flex; gap: 18px; font-size: 14px; color: var(--apagado); }
+  .estado b { color: var(--texto); font-size: 18px; font-weight: 700; margin-right: 4px; font-variant-numeric: tabular-nums; }
+  .estado .e b { color: var(--erro); } .estado .a b { color: var(--aviso); }
+  header nav { margin-left: auto; display: flex; gap: 16px; }
+  header nav a { color: var(--apagado); text-decoration: none; font-weight: 500; }
+  header nav a[aria-current] { color: var(--texto); box-shadow: inset 0 -2px var(--laranja); }
+
+  main { padding: 4px 32px 40px; display: flex; flex-wrap: wrap; gap: 28px 36px; align-items: flex-start; }
+  .setor { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 3px solid var(--texto); }
+  .setor.sem { border-top-color: var(--off); }
+  .setor h2 { font-size: 22px; font-weight: 700; font-stretch: 88%; line-height: 1.1; }
+  .setor h2 small { display: block; font-size: 13px; font-weight: 400; font-stretch: 100%; color: var(--apagado); margin-top: 4px; }
+  .setor.sem h2 { color: var(--apagado); }
+  .maquinas { display: flex; gap: 16px; flex-wrap: wrap; }
+
+  .maq { background: var(--papel); border-radius: 12px; padding: 16px 18px 14px; width: 270px; display: flex; flex-direction: column; gap: 14px; border: 1px solid transparent; }
+  .maq.erro { border-color: var(--erro); box-shadow: 0 0 0 3px rgba(208,52,31,.12); }
+  .maq.aviso { border-color: #E9C48A; }
+  .maq.off { background: #F4F6F8; }
+  .maq .topo { display: flex; justify-content: space-between; gap: 10px; }
+  .maq h3 { font-size: 16px; font-weight: 700; }
+  .maq .ip { color: var(--apagado); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .selo { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; height: fit-content; white-space: nowrap; }
+  .selo.ok { background: #E3F3EA; color: var(--ok); } .selo.aviso { background: #FBEFD9; color: var(--aviso); }
+  .selo.erro { background: var(--erro); color: #fff; } .selo.off { background: #E3E6EB; color: var(--apagado); } .selo.semdados { background: #EEF0F3; color: var(--apagado); }
+
+  /* tanques */
+  .tanques { display: flex; gap: 10px; align-items: flex-end; height: 112px; }
+  .tq { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; max-width: 42px; }
+  .tq.toner { max-width: none; }
+  .vidro { position: relative; width: 100%; height: 84px; border-radius: 6px 6px 8px 8px; background: #F0F2F5; border: 1.5px solid #CDD3DB; overflow: hidden; }
+  .tq.toner .vidro { height: 40px; border-radius: 8px; }
+  .liq { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c); }
+  .tq:not(.toner) .liq::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgba(255,255,255,.35); }
+  .tq.toner .liq { top: 0; right: auto; width: var(--p); height: auto; }
+  .marca10 { position: absolute; left: 0; right: 0; bottom: 10%; border-top: 1px dashed rgba(208,52,31,.55); }
+  .tq.toner .marca10 { bottom: 0; top: 0; left: 10%; right: auto; border-top: 0; border-left: 1px dashed rgba(208,52,31,.55); }
+  .tq span { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--apagado); }
+  .tq.baixo span { color: var(--erro); font-weight: 700; }
+  .tq.toner span { align-self: flex-start; }
+  .tanques.mono { height: auto; flex-direction: column; align-items: stretch; gap: 7px; }
+  .tanques.mono .tq { flex-direction: row-reverse; align-items: center; gap: 10px; max-width: none; }
+  .tanques.mono .vidro { flex: 1; height: 18px; border-radius: 5px; }
+  .tanques.mono span { width: 86px; align-self: center; }
+  .vazio { height: 112px; display: grid; place-items: center; text-align: center; color: var(--apagado); font-size: 13px; border: 1.5px dashed var(--linha); border-radius: 8px; padding: 10px; }
+
+  .rodape { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--apagado); border-top: 1px solid #EEF0F3; padding-top: 10px; }
+  .alerta { font-size: 13px; color: var(--texto); background: #FBEFD9; border-radius: 6px; padding: 7px 10px; }
+  .maq.erro .alerta { background: #FBE3DF; }
+
+  @media (max-width: 760px) { .setor, .maquinas { width: 100%; } .maq { width: 100%; } header nav { margin-left: 0; } }
+  @media (prefers-reduced-motion: no-preference) { .liq { transition: height .9s ease, width .9s ease; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tinta <span>Branca</span></h1>
+  <div class="estado" id="estado"></div>
+  <nav aria-label="Principal"><a href="#" aria-current="page">Impressoras</a><a href="#">Estoque</a><a href="#">Relatórios</a><a href="#">Cadastro</a></nav>
+</header>
+<main id="setores"></main>
+
+<script src="dados.js"></script>
+<script>
+  const rotulo = { ok: 'Normal', aviso: 'Atenção', erro: 'Parada', off: 'Fora da rede', semdados: 'Sem leitura' };
+  const n = st => IMPRESSORAS.filter(i => i.status === st).length;
+  document.getElementById('estado').innerHTML =
+    `<span><b>${IMPRESSORAS.length}</b>impressoras</span><span class="e"><b>${n('erro') + n('off')}</b>paradas</span><span class="a"><b>${n('aviso')}</b>pedem atenção</span>`;
+
+  function tanques(i) {
+    if (!i.sup.length) return `<div class="vazio">${i.nota || 'Sem leitura de nível'}</div>`;
+    return `<div class="tanques ${i.tipo === 'toner' ? 'mono' : ''}">${i.sup.map(x => {
+      const toner = i.tipo === 'toner';
+      const baixo = x.p <= 10 && x.k !== 'mt';
+      return `<div class="tq ${toner ? 'toner' : ''} ${baixo ? 'baixo' : ''}" title="${x.nome}: ${x.p}%">
+        <div class="vidro" role="img" aria-label="${x.nome} ${x.p}%"><div class="liq" style="--c:${x.cor};${toner ? `--p:${x.p}%` : `height:${x.p}%`}"></div><div class="marca10"></div></div>
+        <span>${toner ? x.nome + ' ' : ''}${x.p}%</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  const porSetor = {};
+  IMPRESSORAS.forEach(i => (porSetor[i.setor] ??= []).push(i));
+  const ordem = Object.keys(porSetor).sort((a, b) => (a === 'Sem setor') - (b === 'Sem setor') || a.localeCompare(b, 'pt'));
+  document.getElementById('setores').innerHTML = ordem.map(st => `
+    <section class="setor ${st === 'Sem setor' ? 'sem' : ''}" aria-labelledby="s-${st}">
+      <h2 id="s-${st}">${st}<small>${porSetor[st].length} ${porSetor[st].length > 1 ? 'impressoras' : 'impressora'}${st === 'Sem setor' ? ', falta definir o setor' : ''}</small></h2>
+      <div class="maquinas">${porSetor[st].map(i => `
+        <article class="maq ${i.status}">
+          <div class="topo"><div><h3>${i.modelo}</h3><div class="ip">${ip(i)}</div></div><span class="selo ${i.status}">${rotulo[i.status]}</span></div>
+          ${tanques(i)}
+          ${i.problema ? `<div class="alerta">${i.problema}${i.nota && i.sup.length ? `. ${i.nota}.` : ''}</div>` : ''}
+          <div class="rodape"><span>${i.paginas ? i.paginas.toLocaleString('pt-BR') + ' páginas' : 'Páginas indisponíveis'}</span><span>${nomeImp(i)}</span></div>
+        </article>`).join('')}</div>
+    </section>`).join('');
+</script>
+</body>
+</html>

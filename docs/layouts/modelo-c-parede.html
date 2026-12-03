@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo C · Painel de parede</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --fundo: #132A45; --placa: #1B3757; --placa2: #21426A; --texto: #F1F5FA; --apagado: #9DB0C8;
+    --laranja: #FF7A1A; --erro: #FF5A45; --aviso: #FFB53D; --ok: #4CC38A; --off: #7D8FA8;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body { font-family: 'Barlow', system-ui, sans-serif; background: var(--fundo); color: var(--texto); font-size: 15px; display: grid; grid-template-rows: auto 1fr; }
+  .cond { font-family: 'Barlow Condensed', sans-serif; }
+
+  header { display: flex; align-items: flex-end; gap: 32px; padding: 26px 36px 18px; }
+  header h1 { font-family: 'Barlow Condensed', sans-serif; font-weight: 600; font-size: clamp(30px, 3.4vw, 52px); line-height: 1; }
+  header h1 em { font-style: normal; color: var(--laranja); }
+  header p { color: var(--apagado); font-size: 16px; padding-bottom: 6px; }
+  .relogio { margin-left: auto; text-align: right; }
+  .relogio b { font-family: 'Barlow Condensed', sans-serif; font-size: 46px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; display: block; }
+  .relogio span { color: var(--apagado); font-size: 14px; }
+
+  .corpo { display: grid; grid-template-columns: 1fr 330px; gap: 22px; padding: 0 36px 30px; min-height: 0; }
+  .mural { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); grid-auto-rows: minmax(150px, 1fr); gap: 12px; }
+
+  .pl { background: var(--placa); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+  .pl .oct { font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 44px; line-height: .95; letter-spacing: -.01em; }
+  .pl .oct small { font-size: 22px; color: var(--apagado); font-weight: 500; }
+  .pl .st { font-weight: 600; font-size: 15px; margin-top: 4px; }
+  .pl .md { color: var(--apagado); font-size: 13px; }
+  .pl .baixo { margin-top: auto; }
+  .pl .msg { margin-top: auto; font-weight: 600; font-size: 15px; line-height: 1.25; }
+  .barra { display: flex; gap: 3px; height: 8px; margin-top: 10px; }
+  .barra i { flex: 1; background: rgba(255,255,255,.1); border-radius: 2px; position: relative; overflow: hidden; }
+  .barra i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--c); }
+  .pl .rod { display: flex; justify-content: space-between; color: var(--apagado); font-size: 12.5px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+
+  .pl.ok { opacity: .82; }
+  .pl.erro { background: var(--erro); color: #fff; }
+  .pl.erro .oct small, .pl.erro .md, .pl.erro .rod { color: rgba(255,255,255,.85); }
+  .pl.aviso { background: var(--placa2); box-shadow: inset 0 0 0 2px var(--aviso); }
+  .pl.aviso .msg { color: var(--aviso); }
+  .pl.off { background: repeating-linear-gradient(135deg, #1B3757 0 10px, #19324F 10px 20px); box-shadow: inset 0 0 0 2px var(--off); }
+  .pl.off .msg { color: #C9D4E3; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pl.erro::before { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0; animation: pulso 2.4s ease-in-out infinite; }
+    @keyframes pulso { 50% { opacity: .12; } }
+  }
+
+  aside { background: var(--placa); border-radius: 10px; padding: 18px 20px; overflow: auto; }
+  aside h2 { font-family: 'Barlow Condensed', sans-serif; font-weight: 600; font-size: 24px; margin-bottom: 10px; }
+  aside ol { list-style: none; padding: 0; }
+  aside li { display: grid; grid-template-columns: 12px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); }
+  aside li::before { content: ''; width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; background: var(--c); }
+  aside li.erro { --c: var(--erro); } aside li.aviso { --c: var(--aviso); } aside li.ok { --c: var(--ok); } aside li.info { --c: var(--apagado); }
+  aside time { display: block; color: var(--apagado); font-size: 13px; }
+  aside .leg { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.08); color: var(--apagado); font-size: 13px; line-height: 1.6; }
+
+  @media (max-width: 1000px) { .corpo { grid-template-columns: 1fr; } header { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="manchete"></h1>
+    <p id="sub"></p>
+  </div>
+  <div class="relogio"><b id="hora">08:14</b><span>Leitura a cada 30 s</span></div>
+</header>
+
+<div class="corpo">
+  <main class="mural" id="mural" aria-label="Impressoras"></main>
+  <aside aria-labelledby="t-hist">
+    <h2 id="t-hist">O que aconteceu</h2>
+    <ol id="hist"></ol>
+    <p class="leg">As placas vermelhas estão paradas, as listradas estão fora da rede e as de borda amarela pedem atenção. A barra mostra o nível de cada cor.</p>
+  </aside>
+</div>
+
+<script src="dados.js"></script>
+<script>
+  const peso = { erro: 0, off: 1, aviso: 2, semdados: 3, ok: 4 };
+  const pend = IMPRESSORAS.filter(i => i.status !== 'ok' && i.status !== 'semdados').length;
+  document.getElementById('manchete').innerHTML = pend
+    ? `<em>${pend} impressoras</em> precisam de você` : 'Todas as impressoras estão normais';
+  document.getElementById('sub').textContent = `${IMPRESSORAS.length - pend} funcionando normalmente, das ${IMPRESSORAS.length} da rede 192.86.221.x`;
+
+  const lista = [...IMPRESSORAS].sort((a, b) => peso[a.status] - peso[b.status] || a.oct - b.oct);
+  document.getElementById('mural').innerHTML = lista.map(i => {
+    const cores = i.sup.filter(x => x.k !== 'mt');
+    return `<article class="pl ${i.status}" aria-label="${nomeImp(i)}">
+      <div class="oct"><small>.</small>${i.oct}</div>
+      <div class="st">${i.setor}</div>
+      <div class="md">${i.modelo}</div>
+      ${i.problema ? `<div class="msg">${i.problema}</div>` : '<div class="baixo"></div>'}
+      ${cores.length ? `<div class="barra" title="${cores.map(x => x.nome + ' ' + x.p + '%').join(', ')}">${cores.map(x => `<i style="--p:${x.p}%;--c:${x.cor === '#2B2F36' ? '#E8EDF4' : x.cor}"></i>`).join('')}</div>` : ''}
+      <div class="rod"><span>${cores.length ? 'mínimo ' + menorNivel(i) + '%' : (i.status === 'semdados' ? 'sem leitura de nível' : '')}</span><span>${i.paginas ? i.paginas.toLocaleString('pt-BR') + ' pág.' : ''}</span></div>
+    </article>`;
+  }).join('');
+
+  document.getElementById('hist').innerHTML = EVENTOS.map(e =>
+    `<li class="${e.tipo}"><div><time>${e.hora}</time>${e.oct ? `<b>.${e.oct}</b> ` : ''}${e.texto}</div></li>`).join('');
+
+  const tick = () => document.getElementById('hora').textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  tick(); setInterval(tick, 10000);
+</script>
+</body>
+</html>
