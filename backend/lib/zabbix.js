@@ -58,6 +58,19 @@ async function buscarNotificacoes(chamar, { grupo = 'Impressoras LAN', prefixoHo
         sortfield: ['clock', 'eventid'], sortorder: 'DESC',
         limit: limite
     });
+    // Problemas abertos agora (qualquer idade). Os que começaram antes da janela
+    // de dias também entram na lista, para a aba "Pendentes agora" ficar completa.
+    const abertos = await chamar('problem.get', { groupids: grupos.map(g => g.groupid), recent: false, output: ['eventid'] });
+    const idsAbertos = new Set(abertos.map(p => p.eventid));
+    const faltando = [...idsAbertos].filter(id => !todos.some(e => e.eventid === id));
+    if (faltando.length) {
+        todos.push(...await chamar('event.get', {
+            eventids: faltando,
+            output: ['eventid', 'clock', 'name', 'severity', 'r_eventid'],
+            selectHosts: ['hostid', 'name']
+        }));
+    }
+
     const eventos = todos.filter(e => !prefixoHost || (e.hosts || []).some(h => h.name.startsWith(prefixoHost)));
     if (!eventos.length) return [];
 
@@ -68,22 +81,26 @@ async function buscarNotificacoes(chamar, { grupo = 'Impressoras LAN', prefixoHo
         // alerttype 0 = mensagem (e-mail); o Zabbix 7.2 não aceita esse campo em "filter"
         chamar('alert.get', { eventids: eventos.map(e => e.eventid), output: ['eventid', 'status', 'alerttype'] })
             .then(as => as.filter(a => String(a.alerttype ?? '0') === '0')),
-        idsHosts.length ? chamar('host.get', { hostids: idsHosts, output: ['hostid', 'name'], selectInterfaces: ['ip'] }) : []
+        idsHosts.length ? chamar('host.get', { hostids: idsHosts, output: ['hostid', 'name', 'status'], selectInterfaces: ['ip'] }) : []
     ]);
 
     const fimPorId = new Map(recuperacoes.map(r => [r.eventid, r.clock]));
     const hostPorId = new Map(hosts.map(h => [h.hostid, h]));
 
+    eventos.sort((a, b) => Number(b.clock) - Number(a.clock) || Number(b.eventid) - Number(a.eventid));
     return eventos.map(e => {
         const h = hostPorId.get(e.hosts?.[0]?.hostid) || e.hosts?.[0] || {};
         const fim = fimPorId.get(e.r_eventid);
+        const ativa = !e.r_eventid || e.r_eventid === '0';
         return {
             id: e.eventid,
             titulo: e.name,
             gravidade: GRAVIDADE[e.severity] || 'info',
             inicio: iso(e.clock),
             resolvida_em: fim ? iso(fim) : null,
-            situacao: e.r_eventid && e.r_eventid !== '0' ? 'resolvida' : 'ativa',
+            situacao: ativa ? 'ativa' : 'resolvida',
+            // aberto agora no Zabbix e com o host ativo (host desativado = aparelho retirado)
+            pendente: ativa && idsAbertos.has(e.eventid) && String(h.status ?? '0') === '0',
             host: h.name || '',
             ip: h.interfaces?.[0]?.ip || '',
             email: situacaoEmail(alertas.filter(a => a.eventid === e.eventid))

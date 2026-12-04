@@ -16,9 +16,15 @@ const { buscarNotificacoes, situacaoEmail, criarClienteZabbix } = require('../li
 const AGORA = Date.parse('2026-12-03T11:00:00Z');
 const RESPOSTAS = {
     'hostgroup.get': [{ groupid: '25' }],
+    // problemas abertos agora: 901 e 899 (na janela), 950 (host desativado) e 800 (antigo, fora da janela de 30 dias)
+    'problem.get': [{ eventid: '901' }, { eventid: '899' }, { eventid: '950' }, { eventid: '800' }],
     'event.get': params => params.eventids
-        ? [{ eventid: '902', clock: String(AGORA / 1000 - 600) }]
+        ? [
+            { eventid: '902', clock: String(AGORA / 1000 - 600) },
+            { eventid: '800', clock: String(AGORA / 1000 - 40 * 86400), name: 'Impressora solicita manutencao', severity: '2', r_eventid: '0', hosts: [{ hostid: '10', name: 'IMP-Logistica-61' }] },
+        ].filter(e => params.eventids.includes(e.eventid))
         : [
+            { eventid: '950', clock: String(AGORA / 1000 - 1800), name: 'Impressora fora do ar', severity: '3', r_eventid: '0', hosts: [{ hostid: '13', name: 'IMP-Qualidade-101' }] },
             { eventid: '901', clock: String(AGORA / 1000 - 3600), name: 'Toner preto em 0%', severity: '4', r_eventid: '0', hosts: [{ hostid: '10', name: 'IMP-Logistica-61' }] },
             { eventid: '900', clock: String(AGORA / 1000 - 7200), name: 'Impressora fora do ar', severity: '4', r_eventid: '902', hosts: [{ hostid: '11', name: 'IMP-SemSetor-210' }] },
             { eventid: '899', clock: String(AGORA / 1000 - 9000), name: 'Fechadura reiniciada', severity: '1', r_eventid: '0', hosts: [{ hostid: '12', name: 'CONTROLID-fechadura-202' }] },
@@ -31,6 +37,7 @@ const RESPOSTAS = {
     'host.get': [
         { hostid: '10', name: 'IMP-Logistica-61', interfaces: [{ ip: '192.86.221.61' }] },
         { hostid: '11', name: 'IMP-SemSetor-210', interfaces: [{ ip: '192.86.221.210' }] },
+        { hostid: '13', name: 'IMP-Qualidade-101', status: '1', interfaces: [{ ip: '192.86.221.101' }] },
     ],
 };
 let zabbixFora = false;
@@ -68,8 +75,10 @@ describe('lib/zabbix', () => {
         const chamar = criarClienteZabbix({ url: 'http://z/api', token: 't', fetchImpl: fetchFalso });
         const lista = await buscarNotificacoes(chamar, { agora: AGORA });
         expect(lista).toEqual([
-            expect.objectContaining({ id: '901', titulo: 'Toner preto em 0%', gravidade: 'alta', situacao: 'ativa', resolvida_em: null, ip: '192.86.221.61', email: 'enviado' }),
-            expect.objectContaining({ id: '900', situacao: 'resolvida', resolvida_em: new Date(AGORA - 600_000).toISOString(), ip: '192.86.221.210', email: 'falhou' }),
+            expect.objectContaining({ id: '950', situacao: 'ativa', pendente: false }),
+            expect.objectContaining({ id: '901', titulo: 'Toner preto em 0%', gravidade: 'alta', situacao: 'ativa', pendente: true, resolvida_em: null, ip: '192.86.221.61', email: 'enviado' }),
+            expect.objectContaining({ id: '900', situacao: 'resolvida', pendente: false, resolvida_em: new Date(AGORA - 600_000).toISOString(), ip: '192.86.221.210', email: 'falhou' }),
+            expect.objectContaining({ id: '800', situacao: 'ativa', pendente: true, inicio: new Date(AGORA - 40 * 86400_000).toISOString() }),
         ]);
         expect(chamadas.every(c => c.auth === 'Bearer t')).toBe(true);
         expect(lista.map(n => n.id)).not.toContain('899'); // fechadura do mesmo grupo fica de fora
@@ -97,9 +106,11 @@ describe('GET /api/notificacoes', () => {
         const res = await request(app).get('/api/notificacoes').set(auth);
         expect(res.status).toBe(200);
         expect(res.body.configurado).toBe(true);
-        expect(res.body.nao_lidas).toBe(2);
-        expect(res.body.notificacoes[0]).toMatchObject({ id: '901', lida: false, impressora: { localizacao: 'Logística', modelo: 'LaserJet E42540' } });
-        expect(res.body.notificacoes[1].impressora).toBeNull();
+        expect(res.body.nao_lidas).toBe(4);
+        const porId = id => res.body.notificacoes.find(n => n.id === id);
+        expect(porId('901')).toMatchObject({ lida: false, pendente: true, impressora: { localizacao: 'Logística', modelo: 'LaserJet E42540' } });
+        expect(porId('900').impressora).toBeNull();
+        expect(res.body.notificacoes.filter(n => n.pendente).map(n => n.id)).toEqual(['901', '800']);
     });
 
     it('usa o cache: duas consultas seguidas chamam o Zabbix uma vez só', async () => {
@@ -122,7 +133,7 @@ describe('POST /api/notificacoes/lidas', () => {
         const r = await request(app).post('/api/notificacoes/lidas').set(auth).send({ ids: ['901'] });
         expect(r.body.marcadas).toBe(1);
         const res = await request(app).get('/api/notificacoes').set(auth);
-        expect(res.body.nao_lidas).toBe(1);
+        expect(res.body.nao_lidas).toBe(3);
         expect(res.body.notificacoes.find(n => n.id === '901').lida).toBe(true);
     });
 

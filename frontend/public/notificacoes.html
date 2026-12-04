@@ -15,6 +15,10 @@
     .rodape-col { padding: 10px 16px; border-top: 1px solid var(--bd); display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mt); }
     .rodape-col button { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 4px 0; }
     .rodape-col button:disabled { color: var(--mt); cursor: default; }
+    .seg { flex-wrap: wrap; gap: 2px; }
+    .seg button { flex: 1 1 auto; white-space: nowrap; padding: 6px 8px; }
+    .seg .cont:empty { display: none; }
+    .seg .cont { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 3px; border-radius: 9px; background: var(--no); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
     .aviso-topo { background: #FDF3E1; color: #7A4A00; padding: 8px 16px; font-size: 13px; }
     [data-theme="dark"] .aviso-topo { background: rgba(245,158,11,.14); color: #fcd34d; }
   </style>
@@ -29,6 +33,7 @@
       <div class="resumo" id="resumo" aria-live="polite"></div>
       <div class="seg" role="group" aria-label="Filtrar notificações">
         <button type="button" data-f="todas" aria-pressed="true">Todas</button>
+        <button type="button" data-f="pendentes" aria-pressed="false" title="Problemas que continuam abertos no Zabbix neste momento, de qualquer data">Pendentes <span class="cont" id="contPend"></span></button>
         <button type="button" data-f="ativa" aria-pressed="false">Ativas</button>
         <button type="button" data-f="naolidas" aria-pressed="false">Não lidas</button>
         <button type="button" data-f="resolvida" aria-pressed="false">Resolvidas</button>
@@ -71,14 +76,22 @@
     ? `${n.impressora.localizacao || 'Sem setor'} · ${n.ip}`
     : (n.host ? `${n.host}${n.ip ? ' · ' + n.ip : ''}` : 'Zabbix');
 
+  const PESO = { alta: 0, media: 1, info: 2 };
   function visiveis() {
+    if (filtro === 'pendentes') {
+      // mais graves primeiro; na mesma gravidade, a que está aberta há mais tempo
+      return lista.filter(n => n.pendente)
+        .sort((a, b) => (PESO[a.gravidade] ?? 3) - (PESO[b.gravidade] ?? 3) || new Date(a.inicio) - new Date(b.inicio));
+    }
     return lista.filter(n => filtro === 'todas' || (filtro === 'naolidas' ? !n.lida : n.situacao === filtro));
   }
 
   function render() {
-    const ativas = lista.filter(n => n.situacao === 'ativa').length, naoLidas = lista.filter(n => !n.lida).length;
+    const pendentes = lista.filter(n => n.pendente).length, naoLidas = lista.filter(n => !n.lida).length;
+    const recentes = lista.filter(n => Date.now() - new Date(n.inicio) <= 30 * 86400000).length;
     document.getElementById('resumo').innerHTML =
-      `<span class="r-erro"><b>${ativas}</b> ativas</span><span><b>${naoLidas}</b> não lidas</span><span><b>${lista.length}</b> nos últimos 30 dias</span>`;
+      `<span class="r-erro"><b>${pendentes}</b> pendentes agora</span><span><b>${naoLidas}</b> não lidas</span><span><b>${recentes}</b> em 30 dias</span>`;
+    document.getElementById('contPend').textContent = pendentes || '';
     document.getElementById('lerTodas').disabled = !naoLidas;
     atualizarContadorNotificacoes(naoLidas);
 
@@ -88,7 +101,7 @@
         <span class="ponto" aria-hidden="true"></span>
         <span><b>${esc(n.titulo)}</b><small>${esc(origem(n))}</small></span>
         <span class="min">${quando(n.inicio)}</span>
-      </button>`).join('') || '<p class="vazio">Nenhuma notificação neste filtro.</p>';
+      </button>`).join('') || `<p class="vazio">${filtro === 'pendentes' ? 'Nenhum problema pendente agora. Tudo funcionando.' : 'Nenhuma notificação neste filtro.'}</p>`;
     renderDetalhe();
   }
 
@@ -100,7 +113,7 @@
     det.innerHTML = `
       <div class="det-topo">
         <div><h1>${esc(n.titulo)}</h1><div class="sub">${completo(n.inicio)} · ${esc(origem(n))}</div></div>
-        <span class="estado ${n.situacao === 'ativa' ? n.gravidade : 'ok'}">${n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>
+        <span class="estado ${n.situacao === 'ativa' ? n.gravidade : 'ok'}">${n.pendente ? 'Pendente' : n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>
       </div>
       <div class="msg">
         <div class="de">${EMAIL[n.email] || 'Sem e-mail para esta notificação (problemas anteriores à regra de alertas não geram e-mail).'}</div>
@@ -110,6 +123,7 @@
           <dt>IP</dt><dd>${esc(n.ip || '–')}</dd>
           <dt>Gravidade</dt><dd>${GRAV[n.gravidade] || '–'}</dd>
           <dt>Começou</dt><dd>${completo(n.inicio)}</dd>
+          ${n.situacao === 'ativa' && !n.pendente ? '<dt>Observação</dt><dd>O host desta notificação está desativado no Zabbix, por isso ela não conta como pendente.</dd>' : ''}
           <dt>${n.situacao === 'ativa' ? 'Aberta há' : 'Resolvida em'}</dt><dd>${n.situacao === 'ativa' ? duracao(n.inicio) : `${completo(n.resolvida_em)} (durou ${duracao(n.inicio, n.resolvida_em)})`}</dd>
         </dl>
         <div class="acoes">
@@ -167,9 +181,12 @@
     if (prox) { ev.preventDefault(); prox.click(); }
   });
   document.querySelector('.seg').addEventListener('click', ev => {
-    const f = ev.target.dataset.f; if (!f) return;
-    filtro = f;
-    ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === ev.target));
+    const bt = ev.target.closest('button[data-f]'); if (!bt) return;
+    filtro = bt.dataset.f;
+    // abre a primeira da aba se a selecionada não estiver nela
+    const vis = visiveis();
+    if (vis.length && !vis.some(n => n.id === selecionada)) { selecionada = vis[0].id; history.replaceState(null, '', '#' + selecionada); }
+    ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === bt));
     render();
   });
   document.getElementById('lerTodas').addEventListener('click', () => marcarLidas([], true));
