@@ -9,6 +9,14 @@
 // passou a ocupar o .99. Confirmado por SNMP: .99 = MF650C série YPU47514,
 // .210 = GX7000 série KNDX02348; no .101 hoje há outro aparelho.
 // A ordem importa: primeiro libera o .99, depois ocupa.
+//
+// 04/12/2026: a GX7010 foi para o Físico-Químico no lugar da Epson WF-C5810 (.92),
+// que saiu do setor e foi excluída do sistema junto com o histórico.
+const WF_C5810 = `SELECT id FROM impressoras WHERE ip = '192.86.221.92' AND modelo LIKE '%WF-C5810%'
+                    AND (numero_serie = 'XBJX038395' OR numero_serie IS NULL)`;
+// mesmas tabelas que DELETE /api/impressoras/:id limpa
+const TABELAS_DA_IMPRESSORA = ['historico_tinta', 'historico_paginas', 'historico_status', 'trocas_toner'];
+
 const CORRECOES = [
     {
         descricao: 'GX7010 do Sistema de Qualidade: .99 -> .210',
@@ -22,16 +30,30 @@ const CORRECOES = [
               WHERE ip = '192.86.221.101' AND modelo LIKE '%MF654%'
                 AND NOT EXISTS (SELECT 1 FROM impressoras o WHERE o.ip = '192.86.221.99')`,
     },
+    {
+        descricao: 'GX7010 do .210: Sistema de Qualidade -> Físico-Químico',
+        sql: `UPDATE impressoras SET nome = 'Físico-Químico', localizacao = 'Físico-Químico'
+              WHERE ip = '192.86.221.210' AND modelo LIKE '%GX7010%' AND localizacao = 'Sistema de Qualidade'`,
+    },
+    {
+        descricao: 'Epson WF-C5810 do Físico-Químico (.92) excluída com o histórico',
+        sql: [
+            ...TABELAS_DA_IMPRESSORA.map(t => `DELETE FROM ${t} WHERE impressora_id IN (${WF_C5810})`),
+            `DELETE FROM impressoras WHERE id IN (${WF_C5810})`,
+        ],
+    },
 ];
 
 // Enfileira as correções no db (use dentro de db.serialize para manter a ordem).
 // Erros são registrados e não impedem o sistema de subir.
 function aplicarCorrecoesCadastro(db, log = console) {
     for (const c of CORRECOES) {
-        db.run(c.sql, function (err) {
+        const comandos = [].concat(c.sql);
+        comandos.forEach((sql, i) => db.run(sql, function (err) {
             if (err) log.error(`Correção de cadastro falhou (${c.descricao}): ${err.message}`);
-            else if (this.changes) log.log(`Correção de cadastro aplicada: ${c.descricao}`);
-        });
+            // o último comando de cada correção é o que decide se ela foi aplicada
+            else if (i === comandos.length - 1 && this.changes) log.log(`Correção de cadastro aplicada: ${c.descricao}`);
+        }));
     }
 }
 
