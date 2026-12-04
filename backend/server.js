@@ -16,6 +16,7 @@ const {
 } = require('./lib/leitura-impressora');
 const { gerarPDF } = require('./lib/pdf');
 const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
+const { aplicarCorrecoesCadastro } = require('./lib/correcoes-cadastro');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
     consumoDiarioPorImpressora, paginasPorPeriodo, horasDoExpediente
@@ -434,6 +435,7 @@ const dbReady = new Promise(resolve => {
             lida_em TEXT DEFAULT (datetime('now')),
             PRIMARY KEY (usuario, evento_id)
         )`);
+        aplicarCorrecoesCadastro(db);
         db.run('SELECT 1', resolve);
     });
 });

@@ -1,6 +1,6 @@
 # Diagnóstico: Canon GX7000 do IP .210 demora para imprimir (03/12/2026)
 
-**Equipamento:** Canon GX7000, série KNDX02348, MAC `34-9f-7b-cb-21-44`, nome na rede `c00000CB2144`. No Zabbix é o host `IMP-SemSetor-210`.
+**Equipamento:** Canon GX7000, série KNDX02348, MAC `34-9f-7b-cb-21-44`, nome na rede `c00000CB2144`. No Zabbix é o host `IMP-Qualidade-210` (era `IMP-SemSetor-210` até 04/12/2026).
 
 ## A impressora está saudável
 Leitura às 07:58:
