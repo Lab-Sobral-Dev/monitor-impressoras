@@ -13,6 +13,7 @@ $FONTE = 'PrintsrvGpo'
 $LogArq = Join-Path $Pasta 'log.txt'
 $EstadoArq = Join-Path $Pasta 'estado.json'
 $BackupArq = Join-Path $Pasta 'backup.json'
+$SIDS_ADMIN = 'S-1-5-18', 'S-1-5-32-544'
 
 function Write-Log {
     param([string]$Msg)
@@ -25,22 +26,54 @@ function Write-Evento {
     try { Write-EventLog -LogName Application -Source $FONTE -EventId $Id -EntryType $Tipo -Message $Msg } catch { Write-Log "falha ao gravar evento: $_" }
 }
 
+function Write-EventoSemLog {
+    param([string]$Msg)
+    try { Write-EventLog -LogName Application -Source $FONTE -EventId 290 -EntryType Error -Message $Msg } catch { }
+}
+
+function Test-PastaConfiavel {
+    # Pasta que so SYSTEM/Administradores controlam: dono SYSTEM ou Administradores, heranca desligada,
+    # so regras Allow desses dois, e nao e link/juncao. (Mesma regra de Test-AclEndurecida, antes de carregar o modulo.)
+    param([string]$Caminho)
+    try {
+        $it = Get-Item -LiteralPath $Caminho -Force -ErrorAction Stop
+        if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+        $sidT = [System.Security.Principal.SecurityIdentifier]
+        $acl = Get-Acl -LiteralPath $Caminho
+        if ($SIDS_ADMIN -notcontains $acl.GetOwner($sidT).Value) { return $false }
+        if (-not $acl.AreAccessRulesProtected) { return $false }
+        foreach ($r in $acl.GetAccessRules($true, $true, $sidT)) {
+            if ([string]$r.AccessControlType -ne 'Allow' -or $SIDS_ADMIN -notcontains $r.IdentityReference.Value) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+$elevado = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+# como SYSTEM/administrador, so le e escreve em pasta protegida (quem a protege e o printsrv-gpo.ps1)
+$pastaOk = (-not $elevado) -or (Test-PastaConfiavel $Pasta)
+
 # exclusao mutua entre execucoes (GPO e contingencia nao mexem nas impressoras ao mesmo tempo)
-$mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
 $tem = $false
-try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+try {
+    $mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
+    try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+} catch {
+    if ($pastaOk) { try { Add-Content -LiteralPath $LogArq -Value ('{0} [Contingencia] mutex inacessivel; outra execucao em andamento' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) } catch { } }
+    exit 0
+}
 if (-not $tem) {
-    try { if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } } catch { }
-    try { Add-Content -LiteralPath $LogArq -Value ('{0} [Contingencia] outra execucao em andamento' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) } catch { }
+    if ($pastaOk) { try { Add-Content -LiteralPath $LogArq -Value ('{0} [Contingencia] outra execucao em andamento' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) } catch { } }
     exit 0
 }
 try {
 # --- pasta e modulo ------------------------------------------------------------------------------
-try {
-    if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null }
-} catch {
-    Write-Error "nao foi possivel criar $Pasta : $_"
+if (-not $pastaOk) {
+    Write-EventoSemLog "contingencia: a pasta $Pasta nao tem a ACL protegida (so SYSTEM e Administradores); modulo nao carregado. Rodar o printsrv-gpo.ps1 (Trocar) para recriar a pasta."
     exit 1
+}
+if (-not (Test-Path -LiteralPath $Pasta)) {
+    try { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } catch { Write-Error "nao foi possivel criar $Pasta : $_"; exit 1 }
 }
 # prefere as copias locais (as que o printsrv-gpo.ps1 mantem); cai para a pasta do proprio script
 function Resolve-Arquivo {
@@ -56,19 +89,28 @@ function Resolve-Arquivo {
 $moduloArq = Resolve-Arquivo 'PrintsrvGpo.psm1'
 $mapaArq = Resolve-Arquivo 'mapa.csv'
 if (-not $moduloArq -or -not $mapaArq) {
-    try { Write-EventLog -LogName Application -Source $FONTE -EventId 290 -EntryType Error -Message "contingencia: modulo ou mapa ausente em $Pasta; nada a fazer." } catch { }
+    Write-EventoSemLog "contingencia: modulo ou mapa ausente em $Pasta; nada a fazer."
     exit 1
+}
+if ($elevado) {
+    foreach ($d in (Split-Path -Parent $moduloArq), (Split-Path -Parent $mapaArq)) {
+        if (-not (Test-PastaConfiavel $d)) {
+            Write-EventoSemLog "contingencia: $d nao tem a ACL protegida (so SYSTEM e Administradores); modulo/mapa recusado."
+            exit 1
+        }
+    }
 }
 try {
     Import-Module $moduloArq -Force
     $mapa = Import-PrintsrvMapa -Caminho $mapaArq
 } catch {
-    try { Write-EventLog -LogName Application -Source $FONTE -EventId 290 -EntryType Error -Message "contingencia: falha ao carregar modulo/mapa: $_" } catch { }
+    Write-EventoSemLog "contingencia: falha ao carregar modulo/mapa: $_"
     exit 1
 }
 try {
     if (-not [System.Diagnostics.EventLog]::SourceExists($FONTE)) { New-EventLog -LogName Application -Source $FONTE }
 } catch { Write-Log "nao foi possivel criar a origem de eventos: $_" }
+if (-not $elevado) { Write-Log "aviso: execucao sem privilegio de administrador; ACL de $Pasta nao conferida (so para teste)" }
 
 # --- estado e passo ------------------------------------------------------------------------------
 $estado = Read-EstadoContingencia -Caminho $EstadoArq
@@ -79,10 +121,52 @@ $novo = $passo.Estado
 $novo.Pendentes = @($estado.Pendentes)
 Write-Log ("{0}:{1} respondeu={2} modo={3} falhas={4} sucessos={5} acao={6}" -f $HostPrintsrv, $Porta, $respondeu, $novo.Modo, $novo.Falhas, $novo.Sucessos, $passo.Acao)
 
+$agoraDt = Get-Date
+$agoraTxt = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss')
+$contadores = @{}
+
+function Get-Contador {
+    param([string]$Nome)
+    if ($estado.Contadores -and $estado.Contadores.ContainsKey($Nome)) {
+        $c = $estado.Contadores[$Nome]
+        return @{ Falhas = [int]$c.Falhas; Ocupadas = [int]$c.Ocupadas; Ultima = [string]$c.Ultima; Aviso = [string]$c.Aviso }
+    }
+    return @{ Falhas = 0; Ocupadas = 0; Ultima = ''; Aviso = '' }
+}
+
+# --- backup.json: reserva das trocas e recuperacao de impressoras que sumiram --------------------
+$backup = @()
+try { $backup = @(Read-BackupPrintsrv -Caminho $BackupArq) } catch { Write-Log "aviso: backup.json ilegivel ($_); sem reserva nem recuperacao" }
+function Get-ReservaDoBackup {
+    param([string]$Nome)
+    $b = $backup | Where-Object { [string]$_.Nome -ieq $Nome } | Select-Object -First 1
+    if (-not $b -or [string]::IsNullOrWhiteSpace([string]$b.Driver) -or [string]::IsNullOrWhiteSpace([string]$b.Porta)) { return $null }
+    return @{ Tipo = 'porta'; Driver = [string]$b.Driver; Porta = [string]$b.Porta; Ip = [string]$b.Ip }
+}
+if ($backup.Count -gt 0) {
+    $nomesExistentes = $null
+    try { $nomesExistentes = @(Get-Printer -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { Write-Log "aviso: recuperacao pulada, Get-Printer falhou: $_" }
+    if ($null -ne $nomesExistentes) {
+        foreach ($b in @(Get-ImpressorasARecuperar -Backup $backup -Existentes $nomesExistentes -Filtro $SomenteNomes)) {
+            $chave = 'recuperar|' + [string]$b.Nome
+            $cont = Get-Contador $chave
+            if (-not (Test-PodeTentarDeNovo -Falhas $cont.Falhas -Ultima $cont.Ultima -Agora $agoraDt)) { $contadores[$chave] = $cont; continue }
+            $ok = $false
+            try { $ok = Invoke-RecuperarDoBackup -Entrada $b } catch { Write-Log "erro ao recuperar $($b.Nome): $_" }
+            if ($ok) {
+                Write-Evento 290 "$($b.Nome) recriada a partir do backup (driver '$($b.Driver)', porta '$($b.Porta)'): a impressora tinha sumido. A troca horaria devolve ao PRINTSRV quando ele responder." 'Warning'
+            } else {
+                $cont.Falhas++; $cont.Ultima = $agoraTxt; $contadores[$chave] = $cont
+                Write-Evento 290 "$($b.Nome) : IMPRESSORA AUSENTE e a recriacao a partir do backup falhou (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip)); nova tentativa na proxima passada." 'Error'
+            }
+        }
+    }
+}
+
 # --- impressoras gerenciadas ---------------------------------------------------------------------
 $itens = @()
 try {
-    foreach ($p in @(Get-Printer | Where-Object { $_.Type -eq 'Local' -and $_.Name -like $SomenteNomes })) {
+    foreach ($p in @(Get-Printer -ErrorAction Stop | Where-Object { $_.Type -eq 'Local' -and $_.Name -like $SomenteNomes })) {
         $monitor = ''; $hostPorta = ''
         try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
@@ -102,20 +186,16 @@ try {
 if ($novo.Modo -eq 'contingencia') { $acaoAlvo = 'ja-no-printsrv'; $idEvento = 400 } else { $acaoAlvo = 'em-contingencia'; $idEvento = 401 }
 $todas = ($passo.Acao -ne 'nada') -or ($novo.Modo -eq 'normal')
 $pendentesAgora = @()
-$contadores = @{}
-$agoraDt = Get-Date
-$agoraTxt = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss')
-
-function Get-Contador {
-    param([string]$Nome)
-    if ($estado.Contadores -and $estado.Contadores.ContainsKey($Nome)) {
-        $c = $estado.Contadores[$Nome]
-        return @{ Falhas = [int]$c.Falhas; Ocupadas = [int]$c.Ocupadas; Ultima = [string]$c.Ultima; Aviso = [string]$c.Aviso }
-    }
-    return @{ Falhas = 0; Ocupadas = 0; Ultima = ''; Aviso = '' }
+$alvos = @($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })
+# volta ao PRINTSRV so com ele respondendo nesta passada (em normal com 1 falha, nao mexe em nada)
+if ($acaoAlvo -eq 'em-contingencia' -and -not $respondeu) {
+    if ($alvos.Count -gt 0) { Write-Log "PRINTSRV nao respondeu; volta de $($alvos.Count) impressora(s) adiada" }
+    $alvos = @()
+    $pendentesAgora = @($estado.Pendentes)
+    foreach ($k in $estado.Contadores.Keys) { if (-not $contadores.ContainsKey($k)) { $contadores[$k] = $estado.Contadores[$k] } }
 }
 
-foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
+foreach ($i in $alvos) {
     $p = $i.Printer; $dec = $i.Decisao; $nome = $p.Name
     if (-not $todas -and (@($estado.Pendentes) -inotcontains $nome)) { continue }
     if ($acaoAlvo -eq 'ja-no-printsrv') { $destino = $dec.UrlDireta } else { $destino = $dec.UrlPrintsrv }
@@ -131,6 +211,15 @@ foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
             $pendentesAgora += $nome; $contadores[$nome] = $cont
             continue
         }
+        # destino precisa responder ANTES de remover (senao a impressora seria apagada sem ter para onde ir)
+        if ($idEvento -eq 400) {
+            $hp = Get-HostPortaDaUrl $destino
+            if (-not $hp -or -not (Test-PortaTcp -Servidor $hp.Host -Porta $hp.Porta -TimeoutMs 3000)) {
+                Write-Log "$nome pendente: o equipamento ($destino) nao responde; nada removido"
+                $pendentesAgora += $nome; $contadores[$nome] = $cont
+                continue
+            }
+        }
         $qtd = Get-QtdTrabalhos $nome
         if ($idEvento -eq 400) {
             # PRINTSRV fora do ar: os trabalhos locais nao imprimem de qualquer jeito; sem cancelar, a contingencia nunca entraria.
@@ -145,6 +234,12 @@ foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
                         try { Remove-PrintJob -PrinterName $nome -ID $j.Id -ErrorAction Stop } catch { Write-Log "falha ao cancelar o trabalho $($j.Id) de ${nome}: $_" }
                     }
                 } catch { Write-Log "falha ao listar/cancelar trabalhos de ${nome}: $_" }
+                # o spooler cancela de forma assincrona: so remove a impressora com a fila vazia
+                if (-not (Wait-FilaVazia -Nome $nome -EsperaSegundos 30)) {
+                    Write-Log "$nome pendente: a fila nao esvaziou em 30 s depois do cancelamento"
+                    $pendentesAgora += $nome; $contadores[$nome] = $cont
+                    continue
+                }
             }
         } elseif (-not (Test-PodeMexer -Trabalhos $qtd)) {
             # volta: nunca cancela (a fila mostrada pode ser a do equipamento, com trabalhos de outras pessoas)
@@ -160,10 +255,13 @@ foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
         }
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `
-            -Alvo @{ Tipo = 'ipp'; Url = $destino } -Volta @{ Tipo = 'ipp'; Url = $p.PortName }
+            -Alvo @{ Tipo = 'ipp'; Url = $destino } -Volta @{ Tipo = 'ipp'; Url = $p.PortName } -Reserva (Get-ReservaDoBackup $nome)
         if ($res -eq 'ausente') {
             $falhou = $true
-            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam. Recriar manualmente (dados do estado original em $BackupArq) ; o -Modo Desfazer nao recria impressora ausente." 'Error'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam (sem entrada valida em $BackupArq). Recriar manualmente." 'Error'
+        } elseif ($res -eq 'reserva') {
+            Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
+            Write-Evento 290 "${nome} : a troca para $destino e a volta para $($p.PortName) falharam; a impressora foi recriada com o driver e a porta originais do backup (fora do PRINTSRV). A troca horaria devolve ao PRINTSRV quando ele responder." 'Error'
         } elseif ($res -eq 'mantido') {
             $falhou = $true
             Write-Evento 290 "${nome} : o Windows nao conseguiu remover a impressora; nada foi criado e ela continua em $($p.PortName). Nova tentativa na proxima passada." 'Warning'
