@@ -97,3 +97,74 @@ Describe 'Import-PrintsrvMapa' {
         $mapaReal['192.86.221.20'].Direta | Should Be ''
     }
 }
+
+Describe 'Resolve-HostIPv4' {
+    It 'devolve o proprio IP para um IPv4 literal' {
+        Resolve-HostIPv4 '127.0.0.1' | Should Be '127.0.0.1'
+    }
+}
+
+Describe 'Get-DecisaoImpressora (endurecimento)' {
+    It 'usa so o primeiro valor do resolver' {
+        $r = { param($n) '192.86.221.13', '192.86.221.8' }
+        $d = Get-DecisaoImpressora -Nome 'X' -Porta 'h' -Monitor 'TCPMON.DLL' -HostPorta 'h' -Mapa $mapaReal -Resolver $r
+        $d.Acao | Should Be 'trocar'
+        $d.Ip | Should Be '192.86.221.13'
+    }
+    It 'URL do PRINTSRV sem nome de fila nao e ja-no-printsrv' {
+        (Decidir 'Internet Port' '' 'http://192.86.221.216:631/printers/').Acao | Should Be 'ignorar'
+    }
+}
+
+Describe 'Merge-Backup' {
+    It 'acrescenta entrada nova' {
+        $atual = @(@{ Nome = 'A'; Data = '2026-01-01' })
+        $r = @(Merge-Backup -Atual $atual -Novo @{ Nome = 'B'; Data = '2026-02-02' })
+        $r.Count | Should Be 2
+        $r[1].Nome | Should Be 'B'
+    }
+    It 'mantem a Data antiga quando o Nome se repete' {
+        $atual = @(@{ Nome = 'A'; Driver = 'velho'; Data = '2026-01-01' })
+        $r = @(Merge-Backup -Atual $atual -Novo @{ Nome = 'A'; Driver = 'novo'; Data = '2026-02-02' })
+        $r.Count | Should Be 1
+        $r[0].Data | Should Be '2026-01-01'
+        $r[0].Driver | Should Be 'velho'
+    }
+    It 'aceita backup vazio ou nulo' {
+        @(Merge-Backup -Atual $null -Novo @{ Nome = 'A' }).Count | Should Be 1
+        @(Merge-Backup -Atual @() -Novo @{ Nome = 'A' }).Count | Should Be 1
+    }
+}
+
+Describe 'Test-PodeMexer' {
+    It 'libera sem trabalhos' { Test-PodeMexer 0 | Should Be $true }
+    It 'bloqueia com trabalhos' { Test-PodeMexer 2 | Should Be $false }
+}
+
+Describe 'Get-NomeDoDevice' {
+    It 'extrai o nome' { Get-NomeDoDevice 'TESTE captura,winspool,Ne22:' | Should Be 'TESTE captura' }
+    It 'usa o ultimo winspool para nomes com virgula' { Get-NomeDoDevice 'a,b,winspool,Ne01:' | Should Be 'a,b' }
+    It 'devolve vazio sem winspool' { Get-NomeDoDevice 'xyz' | Should Be '' }
+}
+
+Describe 'Format-LinhaRelatorio' {
+    It 'monta a linha na ordem do cabecalho' {
+        $l = Format-LinhaRelatorio -Data '2026-12-07 10:00:00' -Computador 'PC1' -Impressora 'Imp' -Driver 'D' -Porta 'P' -TipoPorta 'TCPMON.DLL' -Ip '1.2.3.4' -Fila 'rh' -Acao 'trocar' -Motivo ''
+        $l | Should Be '2026-12-07 10:00:00;PC1;Imp;D;P;TCPMON.DLL;1.2.3.4;rh;trocar;'
+    }
+    It 'poe entre aspas o campo com ponto e virgula' {
+        $l = Format-LinhaRelatorio -Data 'd' -Computador 'PC1' -Impressora 'a;b' -Driver 'D' -Porta 'P' -TipoPorta 'T' -Ip '' -Fila '' -Acao 'ignorar' -Motivo 'm'
+        $l | Should Be 'd;PC1;"a;b";D;P;T;;;ignorar;m'
+    }
+    It 'duplica aspas dentro do campo' {
+        $l = Format-LinhaRelatorio -Data 'd' -Computador 'c' -Impressora 'a"b' -Driver '' -Porta '' -TipoPorta '' -Ip '' -Fila '' -Acao '' -Motivo ''
+        $l | Should Be 'd;c;"a""b";;;;;;;'
+    }
+}
+
+Describe 'Test-DeviceEhImpressora' {
+    It 'reconhece o formato winspool' { Test-DeviceEhImpressora -Valor 'A b,winspool,Ne01:' -Nome 'a B' | Should Be $true }
+    It 'reconhece o formato antigo driver,porta' { Test-DeviceEhImpressora -Valor 'ZZ x,Canon UFR,192.1.1.1' -Nome 'ZZ x' | Should Be $true }
+    It 'nao confunde nomes diferentes' { Test-DeviceEhImpressora -Valor 'A,b,winspool,Ne01:' -Nome 'A' | Should Be $false }
+    It 'nao confunde prefixo' { Test-DeviceEhImpressora -Valor 'ZZ xy,Canon,1.1.1.1' -Nome 'ZZ x' | Should Be $false }
+}
