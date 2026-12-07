@@ -244,6 +244,9 @@
         <option value="operador" ${u.perfil !== 'admin' ? 'selected' : ''}>Operador com permissões</option>
       </select>
       <div class="perm-editor" id="permsAcesso"></div>
+      <div class="perm-editor" style="grid-template-columns:1fr">
+        <label><input type="checkbox" id="acessoVerImpressoes" ${u.ver_impressoes ? 'checked' : ''}> Ver o conteúdo das impressões (somente TI)</label>
+      </div>
       <button class="btn-save" onclick="salvarAcessos()" style="margin-top:8px">Salvar permissões</button>
     `;
     renderPermEditor('permsAcesso', perms);
@@ -258,7 +261,7 @@
     const res = await fetch('/api/usuarios/' + _acessoUserId, {
       method:'PUT',
       headers:authHeaders(),
-      body:JSON.stringify({ perfil, permissoes })
+      body:JSON.stringify({ perfil, permissoes, ver_impressoes: document.getElementById('acessoVerImpressoes').checked })
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) { showToast(json.erro || 'Erro ao salvar permissões.', true); return; }

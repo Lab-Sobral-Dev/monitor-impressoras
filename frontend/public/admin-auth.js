@@ -217,13 +217,19 @@ const MENU = [
   ['Cadastro',     'dispositivos.html', 'impressoras', ['cadastrar.html']],
   ['Estoque',      'estoque.html',      'estoque',     []],
   ['Relatórios',   'relatorios.html',   'relatorios',  []],
+  ['Impressões',   'impressoes.html',   '__ver_impressoes', []],
   ['Usuários',     'usuarios.html',     'usuarios',    []],
 ];
+
+function podeVerImpressoes() {
+  const t = getToken();
+  return !!(t && t.ver_impressoes);
+}
 
 function montarTopo() {
   if (document.querySelector('.topo')) return;
   const pagina = window.location.pathname.split('/').pop() || 'admin.html';
-  const itens = MENU.filter(([, , perm]) => hasPermission(perm)).map(([rotulo, href, , extras]) => {
+  const itens = MENU.filter(([, , perm]) => perm === '__ver_impressoes' ? podeVerImpressoes() : hasPermission(perm)).map(([rotulo, href, , extras]) => {
     const ativo = href === pagina || extras.includes(pagina);
     const badge = href === 'notificacoes.html' ? ' <span class="n" id="notifBadge" hidden></span>' : '';
     return `<a href="${href}"${ativo ? ' class="ativo" aria-current="page"' : ''}>${rotulo}${badge}</a>`;

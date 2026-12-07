@@ -201,7 +201,9 @@ function gerarTokenAdmin(user = {}) {
         usuario: user.usuario || ADMIN_USER,
         nome: user.nome || 'Administrador',
         perfil,
-        permissoes
+        permissoes,
+        // Marca própria (somente TI): nem o perfil admin a concede sozinho
+        ver_impressoes: !!user.ver_impressoes
     });
     return token;
 }
@@ -228,6 +230,14 @@ function exigirPermissao(permissao) {
             res.status(403).json({ erro: 'Acesso negado para esta função.' });
         });
     };
+}
+
+// Conteúdo das impressões: exige a marca ver_impressoes, que nem o admin tem por padrão
+function exigirVerImpressoes(req, res, next) {
+    verificarTokenAdmin(req, res, () => {
+        if (req.adminUser?.ver_impressoes === true) return next();
+        res.status(403).json({ erro: 'Acesso negado para esta função.' });
+    });
 }
 
 function exigirAlgumaPermissao(permissoesNecessarias) {
@@ -371,6 +381,7 @@ const dbReady = new Promise(resolve => {
         db.run(`ALTER TABLE usuarios ADD COLUMN trocar_senha INTEGER DEFAULT 0`, () => {});
         db.run(`ALTER TABLE usuarios ADD COLUMN ultimo_login TEXT`, () => {});
         db.run(`ALTER TABLE usuarios ADD COLUMN perfil TEXT DEFAULT 'admin'`, () => {});
+        db.run(`ALTER TABLE usuarios ADD COLUMN ver_impressoes INTEGER DEFAULT 0`, () => {});
         db.run(`ALTER TABLE usuarios ADD COLUMN permissoes TEXT DEFAULT '["dashboard","impressoras","estoque","relatorios","usuarios","imprimir"]'`, () => {});
         db.run(`UPDATE usuarios SET perfil = 'admin' WHERE perfil IS NULL`);
         db.run(`UPDATE usuarios SET permissoes = '["dashboard","impressoras","estoque","relatorios","usuarios","imprimir"]' WHERE permissoes IS NULL`);
@@ -991,7 +1002,8 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
             token: gerarTokenAdmin(user),
             usuario: user.usuario,
             perfil: user.perfil || 'admin',
-            permissoes
+            permissoes,
+            ver_impressoes: !!user.ver_impressoes
         });
 
         res.set('Content-Type', 'text/html; charset=utf-8');
@@ -1020,9 +1032,9 @@ app.get('/api/auth/verify', (req, res) => {
 
 // ── Gestão de usuários ────────────────────────────────────────────────────────
 app.get('/api/usuarios', exigirPermissao('usuarios'), (req, res) => {
-    db.all('SELECT id, nome, usuario, perfil, permissoes, ativo, criado_em, ultimo_login FROM usuarios ORDER BY criado_em', [], (err, rows) => {
+    db.all('SELECT id, nome, usuario, perfil, permissoes, ver_impressoes, ativo, criado_em, ultimo_login FROM usuarios ORDER BY criado_em', [], (err, rows) => {
         if (err) return res.status(500).json({ erro: 'Erro ao listar usuários.' });
-        res.json(rows.map(u => ({ ...u, permissoes: normalizarPermissoes(u.permissoes) })));
+        res.json(rows.map(u => ({ ...u, permissoes: normalizarPermissoes(u.permissoes), ver_impressoes: !!u.ver_impressoes })));
     });
 });
 
@@ -1049,7 +1061,7 @@ app.post('/api/usuarios', exigirPermissao('usuarios'), async (req, res) => {
 });
 
 app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
-    const { nome, ativo, perfil, permissoes } = req.body;
+    const { nome, ativo, perfil, permissoes, ver_impressoes } = req.body;
     const fields = [];
     const vals   = [];
     if (nome  !== undefined) { fields.push('nome = ?');  vals.push(nome.trim()); }
@@ -1061,6 +1073,7 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     } else if (permissoes !== undefined) {
         fields.push('permissoes = ?'); vals.push(JSON.stringify(normalizarPermissoes(permissoes)));
     }
+    if (ver_impressoes !== undefined) { fields.push('ver_impressoes = ?'); vals.push(ver_impressoes ? 1 : 0); }
     if (!fields.length) return res.status(400).json({ erro: 'Nenhum campo para atualizar.' });
     vals.push(req.params.id);
     db.run(`UPDATE usuarios SET ${fields.join(', ')} WHERE id = ?`, vals, function(err) {
@@ -1568,7 +1581,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ erro: 'Erro interno do servidor' });
 });
 
-module.exports = { app, db, dbReady, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
+module.exports = { app, db, dbReady, exigirVerImpressoes, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
     detectarLeituraParada, atualizarLeiturasParadas, limparCacheNotificacoes, limparHistoricoAntigo, horasDoExpediente, preverFimDosSuprimentos, previsaoAindaValida, modeloDeEstoque };
 
 // ── Inicialização e graceful shutdown (apenas quando executado diretamente) ────
