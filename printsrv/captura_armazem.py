@@ -10,7 +10,7 @@ import socket
 import threading
 
 ID_RE = re.compile(r'^\d{13}-\d+$')
-N_RE = re.compile(r'^\d+$')
+N_RE = re.compile(r'^\d{1,4}$')
 CHAVES = ('id', 'job_id', 'fila', 'ip_destino', 'usuario', 'hostname', 'documento',
           'paginas', 'impresso_em', 'tipo', 'arquivos')
 LIMITE_LISTAGENS = 12

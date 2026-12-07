@@ -83,6 +83,12 @@ class ApiConteudosTest(unittest.TestCase):
             self.pronto(f'{1765000000000 + n}-{n}')
         itens = json.loads(self.req('GET', '/api/conteudos')[2])['itens']
         self.assertEqual(len(itens), 50)
+        self.assertEqual(itens[0]['id'], '1765000000000-0')
+        self.assertEqual(itens[-1]['id'], '1765000000049-49')
+
+    def test_n_gigante_404(self):
+        self.pronto('1765000000001-1')
+        self.assertEqual(self.req('GET', '/api/conteudos/1765000000001-1/' + '9' * 5000)[0], 404)
 
     def test_item_listado_12_vezes_vai_para_o_fim(self):
         self.pronto('1765000000001-1')

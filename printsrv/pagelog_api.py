@@ -2,6 +2,7 @@
 (Tinta Branca) via polling. Mesmo padrão do endpoint /api/repo-docs do Sheldon (token
 de API em header, sem estado no servidor -- o consumidor guarda o cursor)."""
 
+import hmac
 import json
 import os
 import re
@@ -53,7 +54,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _autorizado(self):
-        if not API_TOKEN or self.headers.get("X-API-Key") != API_TOKEN:
+        recebido = (self.headers.get("X-API-Key") or "").encode("utf-8")
+        if not API_TOKEN or not hmac.compare_digest(recebido, API_TOKEN.encode("utf-8")):
             self._send_json(401, {"erro": "token inválido ou ausente"})
             return False
         return True
