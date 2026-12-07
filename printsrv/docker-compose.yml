@@ -1,0 +1,24 @@
+services:
+  printserver:
+    build: .
+    container_name: printserver
+    restart: unless-stopped
+    hostname: PRINTSRV
+    dns:
+      - 192.86.221.218
+    ports:
+      - "631:631"
+      - "445:445"
+      - "139:139"
+      - "8631:8631"
+    environment:
+      - PAGELOG_API_TOKEN=${PAGELOG_API_TOKEN}
+    volumes:
+      - printserver_cups_logs:/var/log/cups
+      - printserver_cups_config:/etc/cups
+      - printserver_samba_state:/var/lib/samba
+
+volumes:
+  printserver_cups_logs:
+  printserver_cups_config:
+  printserver_samba_state:

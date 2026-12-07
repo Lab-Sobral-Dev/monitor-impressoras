@@ -7,3 +7,4 @@ ecosystem.config.js
 backend/.env
 .playwright-mcp/
 .superpowers/
+printsrv/.env
