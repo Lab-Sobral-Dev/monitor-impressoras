@@ -1,0 +1,13 @@
+ip;fila;direta
+192.86.221.97;almoxarifado;http://192.86.221.97:631/ipp/print
+192.86.221.20;contabilidade;
+192.86.221.32;financeiro;http://192.86.221.32:631/ipp/print
+192.86.221.210;fisico-quimico;http://192.86.221.210:631/ipp/print
+192.86.221.61;logistica;http://192.86.221.61:631/ipp/print
+192.86.221.180;manutencao;http://192.86.221.180:631/ipp/print
+192.86.221.77;pcp-compras;http://192.86.221.77:631/ipp/print
+192.86.221.98;producao;http://192.86.221.98:631/ipp/print
+192.86.221.13;rh;http://192.86.221.13:631/ipp/print
+192.86.221.8;recepcao;https://192.86.221.8:631/ipp/print
+192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print
+192.86.221.130;ti-marketing;http://192.86.221.130:631/ipp/print

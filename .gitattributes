@@ -4,3 +4,4 @@ printsrv/** text eol=lf
 *.jpg binary
 *.png binary
 *.tgz binary
+gpo/** text eol=crlf
