@@ -114,6 +114,31 @@ Visualização de impressões        [últimos 7 dias ▾] [buscar pessoa/docume
 - **Volta atrás:** o script guarda a porta e o driver antigos, e um segundo script restaura.
 - **Implantação em ondas:** primeiro o PC da TI, depois um setor piloto, depois todos.
 
+## Continuar imprimindo se o PRINTSRV cair
+
+O usuário pediu (07/12) que uma queda do PRINTSRV não pare a impressão, mesmo se a TI não estiver presente. Há duas defesas, e as duas fazem parte do projeto.
+
+### Defesa 1: o PRINTSRV se recupera sozinho (no .216)
+
+- **Já existe:** `restart: unless-stopped`, que faz o contêiner voltar quando o servidor reinicia, e o supervisord, que reinicia o cupsd, o smbd, o winbindd e a API quando um deles morre.
+- **Novo: `healthcheck` no `docker-compose.yml`** a cada 30 s. Ele confere se o CUPS responde (`lpstat -r`/HTTP na porta 631) e se o Samba responde (`smbclient -L localhost -N` ou porta 445).
+- **Novo: vigia no host.** É um timer systemd (`printsrv-vigia.timer`, a cada 1 min) que roda `docker inspect`. Se o contêiner estiver `unhealthy` ou parado, ele faz `docker restart printserver` e grava o ocorrido no syslog. Tem um limite de 3 reinícios por hora; depois disso, só alerta, para não ficar num laço.
+- **Novo: alerta no Zabbix.** Ele checa as portas 631, 445 e 8631 do .216. Se ficarem fora por mais de 5 min, vai um e-mail pela ação de alertas que já existe ("Impressoras - alertas"). Também vai um e-mail quando o servidor volta.
+
+### Defesa 2: contingência nos PCs (imprime direto)
+
+- Uma tarefa agendada, criada pela mesma GPO, roda o script `printsrv-contingencia.ps1` a cada 5 min, como SYSTEM.
+  - **Se o PRINTSRV não responder** na porta 631 em 2 checagens seguidas, o script troca a porta de cada impressora gerenciada para o IPP **direto da impressora** (`http://<ip>:631/ipp/print`, ou o caminho IPP de cada modelo). O nome e o driver (IPP Class) ficam iguais.
+  - **Quando o PRINTSRV voltar** e responder 2 vezes seguidas, o script devolve a porta para o PRINTSRV.
+  - O mapa impressora → IP direto vem do mesmo arquivo de mapa usado pela GPO.
+  - O estado (normal ou contingência) fica num arquivo local, e cada troca vai para o log de eventos do Windows.
+- **Antes de ir para todos:** confirmar, em cada modelo, que a impressão IPP direta com o driver IPP Class funciona. As impressoras que não aceitarem ficam sem contingência e são listadas no design final.
+- **Ponto fraco aceito:** impressões feitas em contingência **não são capturadas**. O PRINTSRV registra as janelas de queda, vindas do vigia e do Zabbix, e a aba "Visualização de impressões" mostra o aviso "PRINTSRV fora de HH:MM a HH:MM — impressões desse período não foram capturadas".
+
+### Manutenção do .216
+
+O servidor está com reinicialização pendente e 106 atualizações. Isso deve ser agendado fora do expediente, **depois** que as duas defesas estiverem ativas.
+
 ## LGPD
 
 Guardar o conteúdo do que é impresso é tratamento de dados pessoais. Antes de ligar para todos, a direção ou o RH devem aprovar, e os funcionários devem ser avisados. Isso não bloqueia o desenvolvimento, mas bloqueia a ida para todos.
@@ -123,7 +148,7 @@ Guardar o conteúdo do que é impresso é tratamento de dados pessoais. Antes de
 - Os arquivos do PRINTSRV não estão em nenhum repositório git, só na pasta do servidor. Antes de mexer, fazer um backup da pasta (`printserver.bak.AAAAMMDD`) e colocar a pasta sob git.
 - Os comandos com `sudo` (build e restart do contêiner, `lpadmin` via `docker exec`) são rodados pelo usuário, ou ele informa a senha do sudo num momento em que decidir.
 - Confirmar, na primeira impressão de teste, o formato que chega do driver IPP do Windows (PDF ou PWG) e o nome de usuário que chega (com ou sem o domínio).
-- Hoje há **um contêiner só** para todas as filas. Se ele cair, ninguém imprime. Fica `restart: unless-stopped` mais um alerta do Zabbix na porta 631.
+- Hoje há **um contêiner só** para todas as filas. Uma queda dele é coberta pela seção "Continuar imprimindo se o PRINTSRV cair".
 
 ## Fica a critério de quem constrói
 
@@ -134,5 +159,5 @@ Guardar o conteúdo do que é impresso é tratamento de dados pessoais. Antes de
 ## Ordem de construção
 
 1. **Tinta Branca** (dá para fazer já): tabela, permissão, coleta (com um PRINTSRV falso nos testes), API, limpeza e tela, testados com PDFs/JPGs de exemplo.
-2. **PRINTSRV**, quando houver acesso: filas driverless, captura, conversão e rotas.
-3. **GPO**: o script, o teste no PC da TI, o piloto e depois todos.
+2. **PRINTSRV**: backup e git da pasta, defesa 1 (healthcheck, vigia e alerta no Zabbix), filas driverless, captura, conversão e rotas.
+3. **GPO**: o script de troca, o script de contingência (defesa 2), o teste de IPP direto em cada modelo, o teste no PC da TI, o piloto e depois todos.
