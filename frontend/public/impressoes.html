@@ -59,6 +59,7 @@
     <div class="itens" id="setores" aria-label="Setores e pessoas"><p class="vazio">Carregando…</p></div>
   </aside>
   <section class="direita" aria-label="Impressões">
+    <div class="aviso-topo" id="avisoLimite" role="status" hidden>Mostrando as 500 impressões mais recentes. Refine pela pessoa ou pela busca.</div>
     <div class="lista-imp" id="lista"></div>
     <div class="visor" id="visor"><div class="det-vazio">Escolha uma impressão na lista para visualizar.</div></div>
   </section>
@@ -86,7 +87,7 @@
     const el = document.getElementById('avisoTopo');
     el.innerHTML = (quedas || []).map(q => {
       const txt = q.fim
-        ? `PRINTSRV fora de ${diaHora(q.inicio)} a ${hora(q.fim)}`
+        ? `PRINTSRV fora de ${diaHora(q.inicio)} a ${new Date(q.inicio).toDateString() === new Date(q.fim).toDateString() ? hora(q.fim) : diaHora(q.fim)}`
         : `PRINTSRV fora desde ${diaHora(q.inicio)}`;
       return `<div class="aviso-topo" role="status">${esc(txt)} — impressões desse período não foram capturadas</div>`;
     }).join('');
@@ -96,9 +97,9 @@
     const box = document.getElementById('setores'), minha = ++reqSet;
     try {
       const r = await fetch('/api/impressoes/setores?dias=' + dias, { headers: authHeaders() });
-      const j = await r.json();
+      const j = await r.json().catch(() => null);
       if (minha !== reqSet) return;
-      if (!r.ok) throw new Error(j.erro || 'HTTP ' + r.status);
+      if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
       box.innerHTML = j.map(s => `
         <button type="button" class="setor" data-setor="${esc(s.setor)}" aria-pressed="${setor === s.setor && !usuario}"><span>${esc(s.setor)}</span><span class="tot">${esc(s.total)}</span></button>
         ${s.pessoas.map(p => `<button type="button" class="pessoa" data-setor="${esc(s.setor)}" data-usuario="${esc(p.usuario)}" aria-pressed="${setor === s.setor && usuario === p.usuario}"><span>${esc(p.usuario)}</span><span class="tot">${esc(p.total)}</span></button>`).join('')}
@@ -117,12 +118,13 @@
     if (busca) p.set('busca', busca);
     try {
       const r = await fetch('/api/impressoes?' + p, { headers: authHeaders() });
-      const j = await r.json();
+      const j = await r.json().catch(() => null);
       if (minha !== reqLista) return;
-      if (!r.ok) throw new Error(j.erro || 'HTTP ' + r.status);
+      if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
       registros = j.registros;
+      document.getElementById('avisoLimite').hidden = !j.truncado;
       renderQuedas(j.quedas);
-      if (!registros.some(x => x.id === selecionado)) { selecionado = null; liberarArquivo(); renderVisorVazio(); }
+      if (!registros.some(x => x.id === selecionado)) { selecionado = null; reqArq++; liberarArquivo(); renderVisorVazio(); }
       renderLista();
     } catch (e) {
       console.error(e);

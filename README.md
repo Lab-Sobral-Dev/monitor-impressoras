@@ -79,13 +79,14 @@ Importante: sem `DOCKING_SECRET_MONITOR_IMPRESSORAS` ninguem consegue entrar, po
 
 Mostra o conteúdo das impressões capturadas pelo PRINTSRV, por setor e por pessoa, com visualizador de PDF/JPG. Variáveis:
 
-- `PAGELOG_API_URL` / `PAGELOG_API_TOKEN`: endpoint e token do PRINTSRV. Sem eles a coleta fica desativada.
-- `IMPRESSOES_DIR`: pasta dos arquivos capturados. Padrão: `impressoes` ao lado do banco (Docker: `/data/impressoes`, dentro do volume `db_data`). Os arquivos são mantidos por 90 dias.
+- `PAGELOG_API_URL` / `PAGELOG_API_TOKEN`: endpoint e token do PRINTSRV. Sem eles a coleta fica desativada. As mesmas variáveis PAGELOG também alimentam a auditoria de impressão já existente.
+- `IMPRESSOES_DIR`: pasta dos arquivos capturados. Padrão: `impressoes` ao lado do banco (Docker: `/data/impressoes`, dentro do volume `db_data`). Os arquivos são apagados após 90 dias. No Docker, não defina `IMPRESSOES_DIR`: a pasta precisa ficar dentro do volume `/data`, senão os arquivos se perdem ao recriar o contêiner.
+- `IMPRESSOES_LIBERADORES`: logins (separados por vírgula, sem diferenciar maiúsculas) que podem conceder a marca de ver impressões mesmo sem tê-la. Na primeira liberação, coloque aqui os logins da TI; depois, quem já vê as impressões libera os demais pela tela de Usuários.
 
 Requisitos e acesso:
 
-- O conteúdo só aparece depois que o PRINTSRV passa a capturar e as impressoras recebem a GPO (ver `docs/superpowers/specs/2026-12-07-visualizacao-impressoes-design.md`). Períodos em que o PRINTSRV estava fora do ar não têm conteúdo.
-- A aba é restrita: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. A permissão vale no próximo login.
+- O conteúdo só aparece depois que o PRINTSRV passa a capturar e as impressoras recebem a GPO (ver `docs/superpowers/specs/2026-12-07-visualizacao-impressoes-design.md`). Enquanto a parte 2 (captura no PRINTSRV) não existir, a aba fica vazia e não aparece aviso de queda (o PRINTSRV responde 404 para `/api/conteudos`; só erro de rede, timeout ou 5xx contam como PRINTSRV fora do ar). Períodos em que o PRINTSRV estava fora do ar não têm conteúdo.
+- A aba é restrita: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. Só quem já tem a marca (ou está em `IMPRESSOES_LIBERADORES`) pode concedê-la ou retirá-la; cada alteração é registrada no log. Ao retirar, as sessões do usuário são encerradas na hora; ao conceder, vale no próximo login. A lista mostra no máximo as 500 impressões mais recentes do filtro.
 - Guardar conteúdo de impressão é tratamento de dado pessoal (LGPD). Antes de liberar para mais pessoas, a gestão deve aprovar e os funcionários devem ser informados.
 
 ## Execucao Local

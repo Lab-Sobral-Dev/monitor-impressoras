@@ -168,3 +168,26 @@ test('CSP libera blob: para imagem e frame (visualizador de impressões)', async
     expect(csp).toContain("frame-src 'self' blob:");
     expect(csp).toContain('frame-ancestors');
 });
+
+test('mais de 500 registros: devolve 500 e truncado true; com até 500, truncado false', async () => {
+    await run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 501)
+        INSERT INTO impressoes_conteudo (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
+        SELECT 'lote', 1000 + i, 'FILA-LOTE', '10.99.0.1', 'lote.usuario', 'PC', 'Doc lote', 1, 'pdf', '[]', ? FROM n`, [iso(0.1)]);
+    const res = await request(app).get('/api/impressoes').query({ usuario: 'lote.usuario' }).set(auth(sessao));
+    expect(res.body.registros).toHaveLength(500);
+    expect(res.body.truncado).toBe(true);
+    await run(`DELETE FROM impressoes_conteudo WHERE id = (SELECT MAX(id) FROM impressoes_conteudo WHERE usuario = 'lote.usuario')`);
+    const res2 = await request(app).get('/api/impressoes').query({ usuario: 'lote.usuario' }).set(auth(sessao));
+    expect(res2.body.registros).toHaveLength(500);
+    expect(res2.body.truncado).toBe(false);
+    await run(`DELETE FROM impressoes_conteudo WHERE usuario = 'lote.usuario'`);
+});
+
+test('arquivo registrado mas ausente no disco: 404 JSON (não pdf)', async () => {
+    await inserir({ job: 21, ip: '10.99.0.1', usuario: 'ww.sumido', documento: 'Sumiu', em: iso(1), arquivos: JSON.stringify(['a/nao-existe.pdf']) });
+    const lista = await request(app).get('/api/impressoes').query({ usuario: 'ww.sumido' }).set(auth(sessao));
+    const res = await request(app).get(`/api/impressoes/${lista.body.registros[0].id}/arquivo/1`).set(auth(sessao));
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body.erro).toBe('Arquivo não encontrado.');
+});

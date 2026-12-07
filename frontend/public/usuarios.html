@@ -245,7 +245,8 @@
       </select>
       <div class="perm-editor" id="permsAcesso"></div>
       <div class="perm-editor" style="grid-template-columns:1fr">
-        <label><input type="checkbox" id="acessoVerImpressoes" ${u.ver_impressoes ? 'checked' : ''}> Ver o conteúdo das impressões (somente TI)</label>
+        <label><input type="checkbox" id="acessoVerImpressoes" ${u.ver_impressoes ? 'checked' : ''} ${podeLiberarImpressoes() ? '' : 'disabled'}> Ver o conteúdo das impressões (somente TI)</label>
+        ${podeLiberarImpressoes() ? '' : '<div style="font-size:12px;color:var(--tx2,#888)">Somente quem já vê as impressões pode liberar.</div>'}
       </div>
       <button class="btn-save" onclick="salvarAcessos()" style="margin-top:8px">Salvar permissões</button>
     `;
@@ -254,14 +255,21 @@
     document.getElementById('modalAcesso').classList.add('open');
   }
 
+  function podeLiberarImpressoes() {
+    try { return JSON.parse(sessionStorage.getItem('ic_token') || 'null')?.pode_liberar_impressoes === true; } catch { return false; }
+  }
+
   async function salvarAcessos() {
     if (!_acessoUserId) return;
     const perfil = document.getElementById('acessoPerfil').value;
     const permissoes = perfil === 'admin' ? PERMISSOES.map(p => p[0]) : getPerms('permsAcesso');
+    const corpo = { perfil, permissoes };
+    const caixa = document.getElementById('acessoVerImpressoes');
+    if (caixa && !caixa.disabled) corpo.ver_impressoes = caixa.checked;
     const res = await fetch('/api/usuarios/' + _acessoUserId, {
       method:'PUT',
       headers:authHeaders(),
-      body:JSON.stringify({ perfil, permissoes, ver_impressoes: document.getElementById('acessoVerImpressoes').checked })
+      body:JSON.stringify(corpo)
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) { showToast(json.erro || 'Erro ao salvar permissões.', true); return; }

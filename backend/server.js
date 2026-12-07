@@ -241,6 +241,16 @@ function exigirVerImpressoes(req, res, next) {
     });
 }
 
+// Quem pode conceder/retirar a marca ver_impressoes: quem já a tem ou quem está em
+// IMPRESSOES_LIBERADORES (logins separados por vírgula; lido a cada chamada).
+function podeLiberarImpressoes(user) {
+    if (user?.ver_impressoes === true) return true;
+    const login = String(user?.usuario || '').trim().toLowerCase();
+    if (!login) return false;
+    return String(process.env.IMPRESSOES_LIBERADORES || '')
+        .split(',').map(l => l.trim().toLowerCase()).filter(Boolean).includes(login);
+}
+
 function exigirAlgumaPermissao(permissoesNecessarias) {
     return (req, res, next) => {
         verificarTokenAdmin(req, res, () => {
@@ -1056,7 +1066,8 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
             usuario: user.usuario,
             perfil: user.perfil || 'admin',
             permissoes,
-            ver_impressoes: !!user.ver_impressoes
+            ver_impressoes: !!user.ver_impressoes,
+            pode_liberar_impressoes: podeLiberarImpressoes({ usuario: user.usuario, ver_impressoes: !!user.ver_impressoes })
         });
 
         res.set('Content-Type', 'text/html; charset=utf-8');
@@ -1115,6 +1126,9 @@ app.post('/api/usuarios', exigirPermissao('usuarios'), async (req, res) => {
 
 app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     const { nome, ativo, perfil, permissoes, ver_impressoes } = req.body;
+    if (ver_impressoes !== undefined && !podeLiberarImpressoes(req.adminUser)) {
+        return res.status(403).json({ erro: 'Somente quem já vê as impressões pode liberar este acesso.' });
+    }
     const fields = [];
     const vals   = [];
     if (nome  !== undefined) { fields.push('nome = ?');  vals.push(nome.trim()); }
@@ -1132,6 +1146,15 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     db.run(`UPDATE usuarios SET ${fields.join(', ')} WHERE id = ?`, vals, function(err) {
         if (err) return res.status(500).json({ erro: 'Erro ao atualizar.' });
         if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+        if (ver_impressoes !== undefined) {
+            console.log(`[ver_impressoes] ${req.adminUser.usuario} definiu ver_impressoes=${ver_impressoes ? 1 : 0} para o usuário ${req.params.id} em ${new Date().toISOString()}`);
+            if (!ver_impressoes) {
+                // Revogação imediata: derruba as sessões já emitidas desse usuário
+                for (const [tk, entry] of adminTokens) {
+                    if (entry && typeof entry === 'object' && String(entry.userId) === String(req.params.id)) adminTokens.delete(tk);
+                }
+            }
+        }
         res.json({ ok: true });
     });
 });
@@ -1559,10 +1582,11 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
              FROM impressoes_conteudo c
              WHERE ${condicoes.join(' AND ')}
              ORDER BY c.impresso_em DESC, c.id DESC
-             LIMIT 500`,
+             LIMIT 501`,
             params
         );
-        const registros = linhas.map(l => {
+        const truncado = linhas.length > 500;
+        const registros = linhas.slice(0, 500).map(l => {
             let qtd = 0;
             try { const a = JSON.parse(l.arquivos); qtd = Array.isArray(a) ? a.length : 0; } catch { qtd = 0; }
             return { ...l, arquivos: qtd };
@@ -1572,7 +1596,7 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
             `SELECT inicio, fim FROM printsrv_quedas WHERE fim IS NULL OR fim >= ? ORDER BY inicio`,
             [limite]
         );
-        res.json({ registros, quedas });
+        res.json({ registros, quedas, truncado });
     } catch (err) { next(err); }
 });
 
@@ -1595,7 +1619,10 @@ app.get('/api/impressoes/:id/arquivo/:n', exigirVerImpressoes, async (req, res, 
             'Cache-Control': 'private, no-store'
         });
         res.sendFile(completo, err => {
-            if (err && !res.headersSent) res.status(404).json({ erro: 'Arquivo não encontrado.' });
+            if (err && !res.headersSent) {
+                res.removeHeader('Content-Disposition');
+                res.type('json').status(404).json({ erro: 'Arquivo não encontrado.' });
+            }
         });
     } catch (err) { next(err); }
 });
