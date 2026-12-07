@@ -12,7 +12,7 @@ process.env.IMPRESSOES_DIR = DIR;
 jest.mock('net-snmp');
 
 const PDF_BYTES = Buffer.from('%PDF-1.4 conteudo de teste');
-let itens, arquivos, deletados, modoErro, grande;
+let itens, arquivos, deletados, modoErro, grande, modoStream, falhaN;
 let mockServer, mockPort;
 
 function iniciarMock(porta = 0) {
@@ -27,7 +27,16 @@ function iniciarMock(porta = 0) {
                 return res.end(corpo);
             }
             if (req.method === 'GET' && partes.length === 4) {
-                if (modoErro) { res.writeHead(500); return res.end(); }
+                if (modoErro || Number(partes[3]) === falhaN) { res.writeHead(500); return res.end(); }
+                if (modoStream === 'cai') {
+                    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': 1000 });
+                    res.write(Buffer.alloc(100));
+                    return setTimeout(() => req.socket.destroy(), 50);
+                }
+                if (modoStream === 'sem-length') {
+                    res.writeHead(200, { 'Content-Type': 'application/pdf' });
+                    return res.end(Buffer.alloc(50));
+                }
                 if (grande) {
                     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': 104857601 });
                     res.write(Buffer.alloc(10));
@@ -67,7 +76,18 @@ let tmpPartes = () => {
     return achados.filter(p => p.endsWith('.tmp'));
 };
 
-const coletar = () => lib.coletarConteudos({ executar, consultarTodos, baseUrl: `http://127.0.0.1:${mockPort}`, token: TOKEN, dir: DIR });
+const coletar = (extra = {}) => lib.coletarConteudos({ executar, consultarTodos, baseUrl: `http://127.0.0.1:${mockPort}`, token: TOKEN, dir: DIR, ...extra });
+const arquivosEmDisco = () => {
+    const achados = [];
+    (function varrer(d) {
+        if (!fs.existsSync(d)) return;
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name);
+            e.isDirectory() ? varrer(p) : achados.push(p);
+        }
+    })(DIR);
+    return achados;
+};
 
 beforeAll(async () => {
     ({ db, dbReady } = require('../server'));
@@ -84,7 +104,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-    itens = []; arquivos = {}; deletados = []; modoErro = false; grande = false;
+    itens = []; arquivos = {}; deletados = []; modoErro = false; grande = false; modoStream = null; falhaN = null;
+    for (const e of fs.readdirSync(DIR)) fs.rmSync(path.join(DIR, e), { recursive: true, force: true });
     await executar('DELETE FROM impressoes_conteudo');
     await executar('DELETE FROM printsrv_quedas');
 });
@@ -152,6 +173,64 @@ test('arquivo acima de 100 MB grava com arquivos [] e confirma', async () => {
     expect(l.arquivos).toBe('[]');
     expect(deletados).toEqual(['a1']);
     expect(tmpPartes()).toEqual([]);
+});
+
+test('conexão cai no meio do stream: sem .tmp, sem linha, sem DELETE', async () => {
+    itens = [item()];
+    modoStream = 'cai';
+    const r = await coletar();
+    expect(r.falhas).toBe(1);
+    expect(arquivosEmDisco()).toEqual([]);
+    expect(await consultarTodos('SELECT * FROM impressoes_conteudo')).toEqual([]);
+    expect(deletados).toEqual([]);
+});
+
+test('limite estourado pela contagem do stream (sem Content-Length) grava [] e confirma', async () => {
+    itens = [item()];
+    modoStream = 'sem-length';
+    await coletar({ limiteBytes: 10 });
+    const [l] = await consultarTodos('SELECT * FROM impressoes_conteudo');
+    expect(l.arquivos).toBe('[]');
+    expect(deletados).toEqual(['a1']);
+    expect(arquivosEmDisco()).toEqual([]);
+});
+
+test('JPG com 2 arquivos em que o 2º falha: remove o 1º, sem linha, sem DELETE', async () => {
+    itens = [item({ tipo: 'jpg', arquivos: 2 })];
+    falhaN = 2;
+    const r = await coletar();
+    expect(r.falhas).toBe(1);
+    expect(arquivosEmDisco()).toEqual([]);
+    expect(await consultarTodos('SELECT * FROM impressoes_conteudo')).toEqual([]);
+    expect(deletados).toEqual([]);
+});
+
+test('linha em andamento (arquivos NULL) tem o download refeito e só então confirma', async () => {
+    await executar(`INSERT INTO impressoes_conteudo (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
+        VALUES ('a1', 123, 'rh', '192.86.221.130', 'maria.silva', 'PC-RH-01', 'Contrato.docx', 3, 'pdf', NULL, '2026-12-07T12:14:00Z')`);
+    const [pre] = await consultarTodos('SELECT id FROM impressoes_conteudo');
+    fs.mkdirSync(path.join(DIR, '2026/12'), { recursive: true });
+    fs.writeFileSync(path.join(DIR, `2026/12/${pre.id}.pdf.tmp`), 'lixo');
+    itens = [item()];
+    await coletar();
+    const linhas = await consultarTodos('SELECT * FROM impressoes_conteudo');
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0].id).toBe(pre.id);
+    expect(JSON.parse(linhas[0].arquivos)).toEqual([`2026/12/${pre.id}.pdf`]);
+    expect(fs.readFileSync(path.join(DIR, `2026/12/${pre.id}.pdf`))).toEqual(PDF_BYTES);
+    expect(tmpPartes()).toEqual([]);
+    expect(deletados).toEqual(['a1']);
+});
+
+test('linha em andamento cujo download falha continua NULL e não confirma', async () => {
+    await executar(`INSERT INTO impressoes_conteudo (origem_id, job_id, fila, usuario, tipo, arquivos, impresso_em)
+        VALUES ('a1', 123, 'rh', 'maria.silva', 'pdf', NULL, '2026-12-07T12:14:00Z')`);
+    itens = [item()];
+    modoErro = true;
+    await coletar();
+    const [l] = await consultarTodos('SELECT * FROM impressoes_conteudo');
+    expect(l.arquivos).toBeNull();
+    expect(deletados).toEqual([]);
 });
 
 test('PRINTSRV fora abre queda; ao voltar fecha e não abre outra', async () => {

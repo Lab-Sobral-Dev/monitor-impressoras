@@ -25,7 +25,7 @@ class LimiteExcedido extends Error {}
 
 // Baixa o arquivo n do item para destino (caminho completo). Lança em erro,
 // status != 200, timeout ou LimiteExcedido se passar de 100 MB.
-async function baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino }) {
+async function baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino, limiteBytes }) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_ARQUIVO_MS);
     let fh;
@@ -36,7 +36,7 @@ async function baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino }
         });
         if (res.status !== 200) throw new Error(`download HTTP ${res.status}`);
         const declarado = Number(res.headers.get('content-length'));
-        if (declarado > LIMITE_BYTES) {
+        if (declarado > limiteBytes) {
             if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
             throw new LimiteExcedido('arquivo acima do limite');
         }
@@ -45,7 +45,7 @@ async function baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino }
         let total = 0;
         for await (const pedaco of res.body) {
             total += pedaco.length;
-            if (total > LIMITE_BYTES) {
+            if (total > limiteBytes) {
                 ctrl.abort();
                 throw new LimiteExcedido('arquivo acima do limite');
             }
@@ -72,28 +72,46 @@ async function confirmarRemoto({ fetchImpl, baseUrl, token, origemId }) {
     }
 }
 
+// Remove restos (.tmp ou arquivos finais) de uma tentativa anterior para este id.
+async function limparRestos(dir, ano, mes, id) {
+    const pasta = path.join(dir, ano, mes);
+    let nomes;
+    try { nomes = await fs.promises.readdir(pasta); } catch { return; }
+    for (const nome of nomes) {
+        if (nome.startsWith(`${id}.`) || nome.startsWith(`${id}-p`)) await apagarSilencioso(path.join(pasta, nome));
+    }
+}
+
+// arquivos NULL = em andamento (download ainda não concluído); '[]' = sem arquivo legítimo.
 async function processarItem(item, ctx) {
-    const { executar, baseUrl, token, dir, fetchImpl, agora } = ctx;
+    const { executar, consultarTodos, baseUrl, token, dir, fetchImpl, agora, limiteBytes } = ctx;
     const origemId = String(item.id);
     const confirmar = () => confirmarRemoto({ fetchImpl, baseUrl, token, origemId });
 
-    let linha;
+    let id;
+    let nova = true;
     try {
-        linha = await executar(
+        const linha = await executar(
             `INSERT INTO impressoes_conteudo
                (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
             [origemId, item.job_id, item.fila, item.ip_destino, normalizarUsuario(item.usuario),
              item.hostname, item.documento, item.paginas, item.tipo || null, item.impresso_em]);
+        id = linha.lastID;
     } catch (err) {
-        if (err && err.code === 'SQLITE_CONSTRAINT') {
-            // Já gravado antes (confirmação anterior falhou): só confirma de novo.
+        if (!(err && err.code === 'SQLITE_CONSTRAINT')) throw err;
+        const [existente] = await consultarTodos(
+            'SELECT id, arquivos FROM impressoes_conteudo WHERE fila = ? AND job_id = ? AND impresso_em = ?',
+            [item.fila, item.job_id, item.impresso_em]);
+        if (!existente || existente.arquivos !== null) {
+            // Já gravado por completo (confirmação anterior falhou): só confirma de novo.
             await confirmar();
             return;
         }
-        throw err;
+        // Coleta anterior interrompida no meio: refaz o download nesta linha.
+        id = existente.id;
+        nova = false;
     }
-    const id = linha.lastID;
 
     const qtd = Number(item.arquivos) || 0;
     const ext = item.tipo === 'pdf' ? 'pdf' : 'jpg';
@@ -102,43 +120,52 @@ async function processarItem(item, ctx) {
     const ano = String(ref.getUTCFullYear());
     const mes = String(ref.getUTCMonth() + 1).padStart(2, '0');
 
+    const descartarTentativa = async () => {
+        await limparRestos(dir, ano, mes, id);
+        if (nova) {
+            await executar('DELETE FROM impressoes_conteudo WHERE id = ?', [id]).catch((e) => {
+                // A linha fica em andamento (NULL) e será refeita na próxima coleta.
+                console.error(`Conteúdo de impressão ${origemId}: falha ao remover linha ${id}: ${e.message}`);
+            });
+        }
+    };
+
+    await limparRestos(dir, ano, mes, id);
     const relativos = [];
-    const temporarios = [];
     let estourou = false;
     try {
         if (item.tipo && qtd > 0) {
             for (let n = 1; n <= qtd; n++) {
                 const nome = qtd === 1 ? `${id}.${ext}` : `${id}-p${n}.${ext}`;
-                const rel = `${ano}/${mes}/${nome}`;
                 const tmp = path.join(dir, ano, mes, `${nome}.tmp`);
-                temporarios.push(tmp);
-                await baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino: tmp });
+                await baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino: tmp, limiteBytes });
                 await fs.promises.rename(tmp, path.join(dir, ano, mes, nome));
-                relativos.push(rel);
+                relativos.push(`${ano}/${mes}/${nome}`);
             }
         }
     } catch (err) {
-        for (const tmp of temporarios) await apagarSilencioso(tmp);
+        await limparRestos(dir, ano, mes, id);
+        relativos.length = 0;
         if (err instanceof LimiteExcedido) {
             // Grava sem arquivo e confirma: não vale insistir num arquivo gigante.
             estourou = true;
-            for (const rel of relativos) await apagarSilencioso(path.join(dir, rel));
-            relativos.length = 0;
         } else {
-            for (const rel of relativos) await apagarSilencioso(path.join(dir, rel));
-            await executar('DELETE FROM impressoes_conteudo WHERE id = ?', [id]).catch(() => {});
+            await descartarTentativa();
             throw err;
         }
     }
 
-    if (relativos.length || estourou) {
+    try {
         await executar('UPDATE impressoes_conteudo SET arquivos = ? WHERE id = ?', [JSON.stringify(relativos), id]);
+    } catch (err) {
+        await descartarTentativa();
+        throw err;
     }
     await confirmar();
 }
 
-async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir, fetchImpl = fetch, agora = () => new Date() }) {
-    const ctx = { executar, consultarTodos, baseUrl, token, dir, fetchImpl, agora };
+async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir, fetchImpl = fetch, agora = () => new Date(), limiteBytes = LIMITE_BYTES }) {
+    const ctx = { executar, consultarTodos, baseUrl, token, dir, fetchImpl, agora, limiteBytes };
     let itens;
     try {
         const res = await fetchImpl(`${baseUrl}/api/conteudos`, {
