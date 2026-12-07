@@ -88,10 +88,22 @@ try {
 
 # Em contingencia: as que estao no PRINTSRV vao para a URL direta. Em normal: as que estao em contingencia voltam.
 # Em modo normal tenta todas as que ainda estao em contingencia (autocorrecao, inclusive se o estado.json se perdeu).
-# Em contingencia, na passada em que o modo muda tenta todas; nas outras, so as pendentes (puladas por fila com trabalhos).
+# Em contingencia, na passada em que o modo muda tenta todas; nas outras, so as pendentes (fila com trabalhos ou troca que falhou).
 if ($novo.Modo -eq 'contingencia') { $acaoAlvo = 'ja-no-printsrv'; $idEvento = 400 } else { $acaoAlvo = 'em-contingencia'; $idEvento = 401 }
 $todas = ($passo.Acao -ne 'nada') -or ($novo.Modo -eq 'normal')
 $pendentesAgora = @()
+$contadores = @{}
+$agoraDt = Get-Date
+$agoraTxt = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss')
+
+function Get-Contador {
+    param([string]$Nome)
+    if ($estado.Contadores -and $estado.Contadores.ContainsKey($Nome)) {
+        $c = $estado.Contadores[$Nome]
+        return @{ Falhas = [int]$c.Falhas; Ocupadas = [int]$c.Ocupadas; Ultima = [string]$c.Ultima; Aviso = [string]$c.Aviso }
+    }
+    return @{ Falhas = 0; Ocupadas = 0; Ultima = ''; Aviso = '' }
+}
 
 foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
     $p = $i.Printer; $dec = $i.Decisao; $nome = $p.Name
@@ -101,34 +113,72 @@ foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
         Write-Log "$nome pulada: sem URL direta no mapa (fila $($dec.Fila))"
         continue
     }
+    $cont = Get-Contador $nome
+    $falhou = $false
     try {
+        if (-not (Test-PodeTentarDeNovo -Falhas $cont.Falhas -Ultima $cont.Ultima -Agora $agoraDt)) {
+            Write-Log "$nome : $($cont.Falhas) tentativas falharam; so tenta de novo a cada hora (ultima $($cont.Ultima))"
+            $pendentesAgora += $nome; $contadores[$nome] = $cont
+            continue
+        }
         $qtd = Get-QtdTrabalhos $nome
-        if (-not (Test-PodeMexer -Trabalhos $qtd)) {
+        if ($idEvento -eq 400) {
+            # PRINTSRV fora do ar: os trabalhos locais nao imprimem de qualquer jeito; sem cancelar, a contingencia nunca entraria.
+            if ($qtd -lt 0) { $qtd = 0 }
+            if ($qtd -gt 0) {
+                $lista = @()
+                try {
+                    $jobs = @(Get-PrintJob -PrinterName $nome -ErrorAction Stop)
+                    foreach ($j in $jobs) { $lista += ("{0} ({1}, {2})" -f $j.DocumentName, $j.UserName, $j.SubmittedTime) }
+                    Write-Evento 290 "${nome} : trabalhos cancelados para contingencia: $($lista -join '; ') - reimprimir." 'Warning'
+                    foreach ($j in $jobs) {
+                        try { Remove-PrintJob -PrinterName $nome -ID $j.Id -ErrorAction Stop } catch { Write-Log "falha ao cancelar o trabalho $($j.Id) de ${nome}: $_" }
+                    }
+                } catch { Write-Log "falha ao listar/cancelar trabalhos de ${nome}: $_" }
+            }
+        } elseif (-not (Test-PodeMexer -Trabalhos $qtd)) {
+            # volta: nunca cancela (a fila mostrada pode ser a do equipamento, com trabalhos de outras pessoas)
             $motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'fila com trabalhos' }
-            Write-Log "$nome pendente: $motivo; tenta de novo na proxima passada"
-            $pendentesAgora += $nome
+            $cont.Ocupadas++
+            Write-Log "$nome pendente: $motivo ($($cont.Ocupadas) passadas); tenta de novo na proxima passada"
+            if (Test-DeveAvisarSemCaptura -Ocupadas $cont.Ocupadas -Aviso $cont.Aviso -Agora $agoraDt) {
+                Write-Evento 290 "impressora $nome segue direta (sem captura) por $motivo." 'Warning'
+                $cont.Aviso = $agoraTxt
+            }
+            $pendentesAgora += $nome; $contadores[$nome] = $cont
             continue
         }
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `
             -Alvo @{ Tipo = 'ipp'; Url = $destino } -Volta @{ Tipo = 'ipp'; Url = $p.PortName }
         if ($res -eq 'ausente') {
+            $falhou = $true
             Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam. Recriar manualmente (dados do estado original em $BackupArq) ou rodar printsrv-gpo.ps1 -Modo Desfazer." 'Error'
-            continue
-        }
-        Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
-        if ($res -eq 'ok') {
-            if ($idEvento -eq 400) { Write-Evento 400 "$nome apontada direto para $destino (PRINTSRV $HostPrintsrv`:$Porta fora do ar)." }
-            else { Write-Evento 401 "$nome devolvida ao PRINTSRV: $destino." }
+        } elseif ($res -eq 'mantido') {
+            $falhou = $true
+            Write-Evento 290 "${nome} : o Windows nao conseguiu remover a impressora; nada foi criado e ela continua em $($p.PortName). Nova tentativa na proxima passada." 'Warning'
         } else {
-            Write-Evento 290 "${nome} : a troca para $destino falhou; a impressora foi recriada em $($p.PortName)." 'Error'
+            Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
+            if ($res -eq 'ok') {
+                if ($idEvento -eq 400) { Write-Evento 400 "$nome apontada direto para $destino (PRINTSRV $HostPrintsrv`:$Porta fora do ar)." }
+                else { Write-Evento 401 "$nome devolvida ao PRINTSRV: $destino." }
+            } else {
+                $falhou = $true
+                Write-Evento 290 "${nome} : a troca para $destino falhou; a impressora foi restaurada em $($p.PortName)." 'Error'
+            }
         }
     } catch {
+        $falhou = $true
         Write-Evento 290 "${nome} : erro na contingencia: $_ (conferir se a impressora existe; backup em $BackupArq)" 'Error'
+    }
+    if ($falhou) {
+        $cont.Falhas++; $cont.Ultima = $agoraTxt
+        $pendentesAgora += $nome; $contadores[$nome] = $cont
     }
 }
 
 $novo.Pendentes = @($pendentesAgora)
+$novo.Contadores = $contadores
 try { Save-EstadoContingencia -Caminho $EstadoArq -Estado $novo }
 catch { Write-Evento 290 "contingencia: estado.json nao gravado em ${EstadoArq}: $_" 'Error'; exit 1 }
 exit 0

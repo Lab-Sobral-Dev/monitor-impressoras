@@ -161,6 +161,9 @@ if ($Modo -eq 'Trocar') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'trocado'
                 Write-Evento 200 "$nome trocada para $($dec.UrlPrintsrv) (era $($p.DriverName) em $($p.PortName))."
+            } elseif ($res -eq 'mantido') {
+                $i.Acao = 'adiado'; $i.Decisao.Motivo = 'remocao nao confirmada'
+                Write-Evento 201 "$nome adiada: o Windows nao conseguiu remover a impressora (provavel fila com trabalhos); nada foi criado e ela continua como estava."
             } elseif ($res -eq 'revertido') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'falha'
@@ -220,6 +223,9 @@ foreach ($b in $backup) {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'desfeito'
             Write-Evento 300 "$nome voltou para $($b.Driver) em $($b.Porta)."
+        } elseif ($res -eq 'mantido') {
+            $i.Acao = 'adiado'; $i.Decisao.Motivo = 'remocao nao confirmada'
+            Write-Evento 201 "${nome} : desfazer adiado: o Windows nao conseguiu remover a impressora (provavel fila com trabalhos); nada foi criado e ela continua como estava."
         } elseif ($res -eq 'revertido') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'falha'

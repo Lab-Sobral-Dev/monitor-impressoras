@@ -350,3 +350,78 @@ Describe 'Write-LogRotativo' {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }
 }
+
+Describe 'Invoke-TrocaComVolta: remocao nao confirmada' {
+    Mock -ModuleName PrintsrvGpo Remove-Printer { throw 'falha ao remover' }
+    Mock -ModuleName PrintsrvGpo Start-Process { [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Add-Printer { }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { $null }
+    Mock -ModuleName PrintsrvGpo Get-Printer { [pscustomobject]@{ Name = 'ZZ'; PortName = 'x'; DriverName = 'y' } }
+    It "devolve 'mantido' e nao cria nada (printui nunca chamado)" {
+        $r = Invoke-TrocaComVolta -Nome 'ZZ' -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -Volta @{ Tipo = 'porta'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' } -EsperaSegundos 1 -EsperaRemocaoSegundos 1
+        $r | Should Be 'mantido'
+        Assert-MockCalled -ModuleName PrintsrvGpo Start-Process -Times 0
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0
+        Assert-MockCalled -ModuleName PrintsrvGpo Remove-Printer -Times 1 -Exactly
+    }
+}
+
+Describe 'Invoke-TrocaComVolta: sobra da tentativa nao sai' {
+    $global:Fase = @{ Criou = $false }
+    Mock -ModuleName PrintsrvGpo Remove-Printer { }
+    Mock -ModuleName PrintsrvGpo Start-Process { $global:Fase.Criou = $true; [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Add-Printer { }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { $null }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        if (-not $global:Fase.Criou) { return $null }
+        return [pscustomobject]@{ Name = 'ZZ'; PortName = 'outra'; DriverName = 'y' }
+    }
+    It "devolve 'mantido' antes de criar a volta" {
+        $r = Invoke-TrocaComVolta -Nome 'ZZ' -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -Volta @{ Tipo = 'porta'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' } -EsperaSegundos 1 -EsperaRemocaoSegundos 1
+        $r | Should Be 'mantido'
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0
+        Assert-MockCalled -ModuleName PrintsrvGpo Start-Process -Times 1 -Exactly
+    }
+}
+
+Describe 'Get-DecisaoImpressora: copia duplicada' {
+    It 'ignora (Copiar n) com motivo explicito' {
+        $d = Get-DecisaoImpressora -Nome 'TESTE captura (Copiar 1)' -Porta 'http://192.86.221.216:631/printers/ti-marketing' -Monitor 'Internet Port' -HostPorta '' -Mapa $mapaReal
+        $d.Acao | Should Be 'ignorar'
+        $d.Motivo | Should Be 'copia duplicada'
+    }
+    It 'ignora (Copy n)' {
+        (Get-DecisaoImpressora -Nome 'X (Copy 12)' -Porta '192.86.221.13' -Monitor 'TCPMON.DLL' -HostPorta '192.86.221.13' -Mapa $mapaReal).Motivo | Should Be 'copia duplicada'
+    }
+    It 'nao confunde nome normal' {
+        (Get-DecisaoImpressora -Nome 'Copiar 1 sala' -Porta '192.86.221.13' -Monitor 'TCPMON.DLL' -HostPorta '192.86.221.13' -Mapa $mapaReal).Acao | Should Be 'trocar'
+    }
+}
+
+Describe 'retentativas da contingencia' {
+    $agora = [datetime]'2026-12-07 12:00:00'
+    It 'tenta sempre ate 12 falhas' { Test-PodeTentarDeNovo -Falhas 11 -Ultima '2026-12-07 11:59:00' -Agora $agora | Should Be $true }
+    It 'com 12 falhas, so apos 1 hora' {
+        Test-PodeTentarDeNovo -Falhas 12 -Ultima '2026-12-07 11:30:00' -Agora $agora | Should Be $false
+        Test-PodeTentarDeNovo -Falhas 12 -Ultima '2026-12-07 10:59:00' -Agora $agora | Should Be $true
+    }
+    It 'aviso de fila ocupada: so apos 12 passadas e uma vez por hora' {
+        Test-DeveAvisarSemCaptura -Ocupadas 11 -Aviso '' -Agora $agora | Should Be $false
+        Test-DeveAvisarSemCaptura -Ocupadas 12 -Aviso '' -Agora $agora | Should Be $true
+        Test-DeveAvisarSemCaptura -Ocupadas 13 -Aviso '2026-12-07 11:30:00' -Agora $agora | Should Be $false
+        Test-DeveAvisarSemCaptura -Ocupadas 20 -Aviso '2026-12-07 10:30:00' -Agora $agora | Should Be $true
+    }
+    It 'contadores sobrevivem a gravacao no estado.json' {
+        $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $arq = Join-Path $dir 'estado.json'
+        Save-EstadoContingencia -Caminho $arq -Estado @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @('A'); Contadores = @{ A = @{ Falhas = 3; Ocupadas = 7; Ultima = '2026-12-07 11:00:00'; Aviso = '' } } }
+        $e = Read-EstadoContingencia -Caminho $arq
+        $e.Contadores['A'].Falhas | Should Be 3
+        $e.Contadores['A'].Ocupadas | Should Be 7
+        $e.Contadores['A'].Ultima | Should Be '2026-12-07 11:00:00'
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}

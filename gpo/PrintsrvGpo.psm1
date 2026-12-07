@@ -45,6 +45,12 @@ function Get-DecisaoImpressora {
     )
     $d = @{ Acao = ''; Motivo = ''; Ip = ''; Fila = ''; UrlPrintsrv = ''; UrlDireta = '' }
 
+    # '<nome> (Copiar 1)' / '(Copy 1)': o Windows cria quando ja existe uma impressora com o nome. Nao mexe; aparece no inventario.
+    if ($Nome -match ' \((Copiar|Copy) \d+\)$') {
+        $d.Acao = 'ignorar'; $d.Motivo = 'copia duplicada'
+        return $d
+    }
+
     if ($Monitor -eq 'Internet Port') {
         if ($Porta.StartsWith($PRINTSRV_BASE, [System.StringComparison]::OrdinalIgnoreCase)) {
             $fila = $Porta.Substring($PRINTSRV_BASE.Length).TrimEnd('/')
@@ -172,14 +178,28 @@ function New-ImpressoraComoAlvo {
     return $false
 }
 
+function Remove-ImpressoraConfirmada {
+    # Remove a impressora e CONFIRMA que sumiu (espera ate $EsperaSegundos). $false = continua la (nao criar nada).
+    param([string]$Nome, [int]$EsperaSegundos = 10)
+    if (-not (Get-Printer -Name $Nome -ErrorAction SilentlyContinue)) { return $true }
+    try { Remove-Printer -Name $Nome -ErrorAction Stop } catch { }
+    $fim = (Get-Date).AddSeconds($EsperaSegundos)
+    do {
+        if (-not (Get-Printer -Name $Nome -ErrorAction SilentlyContinue)) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $fim)
+    return $false
+}
+
 function Invoke-TrocaComVolta {
     # Remove a impressora, cria o $Alvo e, se falhar, recria o $Volta.
-    # Devolve 'ok' (alvo criado), 'revertido' (voltou ao estado anterior) ou 'ausente' (impressora sumiu).
-    param([string]$Nome, [hashtable]$Alvo, [hashtable]$Volta, [int]$EsperaSegundos = 15)
-    Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
+    # Devolve 'ok' (alvo criado), 'revertido' (voltou ao estado anterior), 'ausente' (impressora sumiu)
+    # ou 'mantido' (a remocao nao foi confirmada: nada foi criado e a impressora ficou como estava).
+    param([string]$Nome, [hashtable]$Alvo, [hashtable]$Volta, [int]$EsperaSegundos = 15, [int]$EsperaRemocaoSegundos = 10)
+    if (-not (Remove-ImpressoraConfirmada -Nome $Nome -EsperaSegundos $EsperaRemocaoSegundos)) { return 'mantido' }
     if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Alvo -EsperaSegundos $EsperaSegundos) { return 'ok' }
     # a tentativa pode ter deixado algo pela metade
-    Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
+    if (-not (Remove-ImpressoraConfirmada -Nome $Nome -EsperaSegundos $EsperaRemocaoSegundos)) { return 'mantido' }
     if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Volta -EsperaSegundos $EsperaSegundos) { return 'revertido' }
     return 'ausente'
 }
@@ -265,7 +285,7 @@ function Read-EstadoContingencia {
     # Le estado.json. Ausente, ilegivel ou invalido: comeca 'normal' (falha segura: nao troca nada no primeiro passo).
     # Quando o arquivo existe mas nao serve, o motivo vai em $e.Aviso.
     param([Parameter(Mandatory)][string]$Caminho)
-    $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @() }
+    $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @(); Contadores = @{} }
     if (-not (Test-Path -LiteralPath $Caminho)) { return $e }
     try {
         $j = Get-Content -LiteralPath $Caminho -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -274,8 +294,14 @@ function Read-EstadoContingencia {
         $e.Falhas = [int]$j.Falhas
         $e.Sucessos = [int]$j.Sucessos
         $e.Pendentes = @($j.Pendentes | Where-Object { $_ })
+        # Contadores por impressora pendente: Falhas (trocas que falharam), Ocupadas (passadas com fila com trabalhos), Ultima, Aviso
+        if ($j.Contadores) {
+            foreach ($c in $j.Contadores.PSObject.Properties) {
+                $e.Contadores[$c.Name] = @{ Falhas = [int]$c.Value.Falhas; Ocupadas = [int]$c.Value.Ocupadas; Ultima = [string]$c.Value.Ultima; Aviso = [string]$c.Value.Aviso }
+            }
+        }
     } catch {
-        $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @(); Aviso = "estado.json ilegivel ($_); comecando em normal" }
+        $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @(); Contadores = @{}; Aviso = "estado.json ilegivel ($_); comecando em normal" }
     }
     return $e
 }
@@ -283,11 +309,30 @@ function Read-EstadoContingencia {
 function Save-EstadoContingencia {
     # Grava estado.json de forma atomica (temporario + Move-Item -Force).
     param([Parameter(Mandatory)][string]$Caminho, [Parameter(Mandatory)][hashtable]$Estado)
-    $o = [ordered]@{ Modo = $Estado.Modo; Falhas = [int]$Estado.Falhas; Sucessos = [int]$Estado.Sucessos; Pendentes = @($Estado.Pendentes) }
-    $json = ConvertTo-Json -InputObject $o -Depth 3
+    $o = [ordered]@{ Modo = $Estado.Modo; Falhas = [int]$Estado.Falhas; Sucessos = [int]$Estado.Sucessos; Pendentes = @($Estado.Pendentes); Contadores = $(if ($Estado.Contadores) { $Estado.Contadores } else { @{} }) }
+    $json = ConvertTo-Json -InputObject $o -Depth 5
     $tmp = "$Caminho.tmp"
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $Caminho -Force
+}
+
+function Test-PodeTentarDeNovo {
+    # Trocas que falharam: ate 12 tentativas seguidas a cada passada; depois, so uma por hora.
+    param([int]$Falhas, [string]$Ultima, [datetime]$Agora)
+    if ($Falhas -lt 12 -or [string]::IsNullOrWhiteSpace($Ultima)) { return $true }
+    $u = [datetime]::MinValue
+    if (-not [datetime]::TryParse($Ultima, [ref]$u)) { return $true }
+    return (($Agora - $u).TotalMinutes -ge 60)
+}
+
+function Test-DeveAvisarSemCaptura {
+    # Fila com trabalhos impede a volta ao PRINTSRV: depois de 12 passadas seguidas avisa, e repete no maximo uma vez por hora.
+    param([int]$Ocupadas, [string]$Aviso, [datetime]$Agora)
+    if ($Ocupadas -lt 12) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Aviso)) { return $true }
+    $u = [datetime]::MinValue
+    if (-not [datetime]::TryParse($Aviso, [ref]$u)) { return $true }
+    return (($Agora - $u).TotalMinutes -ge 60)
 }
 
 function Test-PortaTcp {
@@ -349,4 +394,4 @@ function Get-QtdTrabalhos {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE
