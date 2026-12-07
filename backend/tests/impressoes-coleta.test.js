@@ -253,3 +253,62 @@ test('PRINTSRV fora abre queda; ao voltar fecha e não abre outra', async () => 
     expect(q).toHaveLength(1);
     expect(q[0].fim).toBe('2026-12-07T10:10:00.000Z');
 });
+
+describe('limpeza de 90 dias', () => {
+    const DIA = 24 * 60 * 60 * 1000;
+    const agora = Date.parse('2026-12-07T12:00:00Z');
+    const iso = (dias) => new Date(agora - dias * DIA).toISOString();
+    const criarArquivo = (rel) => {
+        const p = path.join(DIR, rel);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, 'x');
+    };
+    const inserir = async (origem, impressoEm, arquivos) => {
+        const r = await executar(
+            `INSERT INTO impressoes_conteudo (origem_id, job_id, fila, usuario, tipo, arquivos, impresso_em)
+             VALUES (?, ?, 'rh', 'maria.silva', 'pdf', ?, ?)`,
+            [origem, Number(origem.slice(1)), arquivos, impressoEm]);
+        return r.lastID;
+    };
+    const limpar = (extra = {}) => lib.limparConteudosAntigos({ executar, consultarTodos, dir: DIR, agora, ...extra });
+
+    test('apaga arquivo e linha com mais de 90 dias e mantém os de 89', async () => {
+        await executar('DELETE FROM impressoes_conteudo');
+        const velho = await inserir('o1', iso(91), JSON.stringify(['2026/09/1.pdf']));
+        const novo = await inserir('o2', iso(89), JSON.stringify(['2026/09/2.pdf']));
+        criarArquivo('2026/09/1.pdf');
+        criarArquivo('2026/09/2.pdf');
+
+        expect(await limpar()).toBe(1);
+
+        const linhas = await consultarTodos('SELECT id FROM impressoes_conteudo');
+        expect(linhas.map(l => l.id)).toEqual([novo]);
+        expect(arquivosEmDisco().map(p => path.basename(p))).toEqual(['2.pdf']);
+        expect(velho).not.toBe(novo);
+    });
+
+    test('arquivo já ausente não é erro; linha NULL antiga leva restos (.tmp, -pN) junto', async () => {
+        await executar('DELETE FROM impressoes_conteudo');
+        const a = await inserir('o3', iso(100), JSON.stringify(['2026/08/999.pdf']));
+        const b = await inserir('o4', iso(100), null);
+        const [ano, mes] = new Date(agora - 100 * DIA).toISOString().slice(0, 7).split('-');
+        criarArquivo(`${ano}/${mes}/${b}-p1.jpg.tmp`);
+        criarArquivo(`${ano}/${mes}/${b}-p2.jpg`);
+        expect(a).not.toBe(b);
+
+        expect(await limpar()).toBe(2);
+        expect(await consultarTodos('SELECT id FROM impressoes_conteudo')).toEqual([]);
+        expect(arquivosEmDisco()).toEqual([]);
+    });
+
+    test('remove quedas com fim antigo e mantém abertas e recentes', async () => {
+        await executar('DELETE FROM printsrv_quedas');
+        await executar('INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, ?)', [iso(95), iso(92)]);
+        await executar('INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, ?)', [iso(10), iso(9)]);
+        await executar('INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, NULL)', [iso(200)]);
+        await limpar();
+        const q = await consultarTodos('SELECT inicio, fim FROM printsrv_quedas ORDER BY inicio');
+        expect(q).toHaveLength(2);
+        expect(q.some(x => x.fim === null)).toBe(true);
+    });
+});

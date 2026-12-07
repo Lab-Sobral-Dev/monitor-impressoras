@@ -8,7 +8,7 @@ const rateLimit    = require('express-rate-limit');
 const crypto       = require('crypto');
 const fs           = require('fs');
 const path         = require('path');
-const { coletarConteudos, registrarAlcance } = require('./lib/impressoes-conteudo');
+const { coletarConteudos, registrarAlcance, limparConteudosAntigos } = require('./lib/impressoes-conteudo');
 
 const {
     obterDadosSNMP, obterContadorPaginas, descobrirImpressora, verificarPresencaNaRede,
@@ -652,6 +652,15 @@ async function limparHistoricoAntigo(agora = Date.now()) {
         console.error('Erro ao limpar histórico antigo:', e.message);
     }
     return removidas;
+}
+
+async function limparConteudosImpressao() {
+    try {
+        const n = await limparConteudosAntigos({ executar, consultarTodos, dir: IMPRESSOES_DIR });
+        if (n) console.log(`Conteúdos de impressão antigos removidos: ${n}`);
+    } catch (e) {
+        console.error('Erro ao limpar conteúdos de impressão antigos:', e.message);
+    }
 }
 
 async function atualizarLeiturasParadas() {
@@ -1633,6 +1642,8 @@ if (require.main === module) {
     dbReady.then(() => {
         limparHistoricoAntigo();
         setInterval(limparHistoricoAntigo, 24 * 60 * 60 * 1000).unref();
+        limparConteudosImpressao();
+        setInterval(limparConteudosImpressao, 24 * 60 * 60 * 1000).unref();
         atualizarLeiturasParadas();
         coletarHistorico();
         setInterval(coletarHistorico, 60 * 60 * 1000).unref();

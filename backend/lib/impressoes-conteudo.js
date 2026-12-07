@@ -202,4 +202,27 @@ async function registrarAlcance({ executar, consultarTodos, alcancavel, agora })
     }
 }
 
-module.exports = { normalizarUsuario, coletarConteudos, registrarAlcance, LIMITE_BYTES };
+// Retenção: apaga arquivos e linhas mais antigos que `dias` (inclusive em andamento/NULL) e quedas já fechadas antigas.
+async function limparConteudosAntigos({ executar, consultarTodos, dir, dias = 90, agora = Date.now() }) {
+    const limite = new Date(agora - dias * 24 * 60 * 60 * 1000).toISOString();
+    const antigas = await consultarTodos(
+        'SELECT id, arquivos, impresso_em FROM impressoes_conteudo WHERE impresso_em < ?', [limite]);
+    let removidas = 0;
+    for (const linha of antigas) {
+        let lista = [];
+        try { lista = JSON.parse(linha.arquivos) || []; } catch { /* NULL ou inválido: só restos por id */ }
+        for (const rel of lista) {
+            const alvo = path.resolve(dir, String(rel));
+            if (alvo.startsWith(path.resolve(dir) + path.sep)) await apagarSilencioso(alvo); // ENOENT ignorado
+        }
+        const data = new Date(linha.impresso_em);
+        if (!isNaN(data)) {
+            await limparRestos(dir, String(data.getUTCFullYear()), String(data.getUTCMonth() + 1).padStart(2, '0'), linha.id);
+        }
+        removidas += (await executar('DELETE FROM impressoes_conteudo WHERE id = ?', [linha.id])).changes;
+    }
+    await executar('DELETE FROM printsrv_quedas WHERE fim IS NOT NULL AND fim < ?', [limite]);
+    return removidas;
+}
+
+module.exports = { normalizarUsuario, coletarConteudos, registrarAlcance, limparConteudosAntigos, LIMITE_BYTES };
