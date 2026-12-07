@@ -25,6 +25,16 @@ function Write-Evento {
     try { Write-EventLog -LogName Application -Source $FONTE -EventId $Id -EntryType $Tipo -Message $Msg } catch { Write-Log "falha ao gravar evento: $_" }
 }
 
+# exclusao mutua entre execucoes (GPO e contingencia nao mexem nas impressoras ao mesmo tempo)
+$mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
+$tem = $false
+try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+if (-not $tem) {
+    try { if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } } catch { }
+    try { Add-Content -LiteralPath $LogArq -Value ('{0} [Contingencia] outra execucao em andamento' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) } catch { }
+    exit 0
+}
+try {
 # --- pasta e modulo ------------------------------------------------------------------------------
 try {
     if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null }
@@ -153,7 +163,7 @@ foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })) {
             -Alvo @{ Tipo = 'ipp'; Url = $destino } -Volta @{ Tipo = 'ipp'; Url = $p.PortName }
         if ($res -eq 'ausente') {
             $falhou = $true
-            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam. Recriar manualmente (dados do estado original em $BackupArq) ou rodar printsrv-gpo.ps1 -Modo Desfazer." 'Error'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam. Recriar manualmente (dados do estado original em $BackupArq) ; o -Modo Desfazer nao recria impressora ausente." 'Error'
         } elseif ($res -eq 'mantido') {
             $falhou = $true
             Write-Evento 290 "${nome} : o Windows nao conseguiu remover a impressora; nada foi criado e ela continua em $($p.PortName). Nova tentativa na proxima passada." 'Warning'
@@ -182,3 +192,6 @@ $novo.Contadores = $contadores
 try { Save-EstadoContingencia -Caminho $EstadoArq -Estado $novo }
 catch { Write-Evento 290 "contingencia: estado.json nao gravado em ${EstadoArq}: $_" 'Error'; exit 1 }
 exit 0
+} finally {
+    if ($tem) { try { $mutex.ReleaseMutex() } catch { } }
+}

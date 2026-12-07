@@ -29,6 +29,16 @@ function Write-Evento {
     try { Write-EventLog -LogName Application -Source $FONTE -EventId $Id -EntryType $Tipo -Message $Msg } catch { Write-Log "falha ao gravar evento: $_" }
 }
 
+# exclusao mutua entre execucoes (GPO e contingencia nao mexem nas impressoras ao mesmo tempo)
+$mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
+$tem = $false
+try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+if (-not $tem) {
+    try { if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } } catch { }
+    Write-Log 'outra execucao em andamento'
+    exit 0
+}
+try {
 # --- pasta, origem de eventos, copias locais -------------------------------------------------
 try {
     if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null }
@@ -170,7 +180,7 @@ if ($Modo -eq 'Trocar') {
                 Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; a impressora foi recriada com o driver e a porta antigos ($($p.DriverName) em $($p.PortName))." 'Error'
             } else {
                 $i.Acao = 'ausente'
-                Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. Recriar manualmente com o driver '$($p.DriverName)' e a porta '$($p.PortName)' (dados em $BackupArq) ou rodar -Modo Desfazer." 'Error'
+                Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. Recriar manualmente com o driver '$($p.DriverName)' e a porta '$($p.PortName)' (dados em $BackupArq); o -Modo Desfazer nao recria impressora ausente." 'Error'
             }
         } catch {
             $i.Acao = 'falha'
@@ -232,7 +242,7 @@ foreach ($b in $backup) {
             Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.Printer.PortName))." 'Error'
         } else {
             $i.Acao = 'ausente'
-            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. Recriar manualmente (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip); dados em $BackupArq)." 'Error'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. Recriar manualmente (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip); dados em $BackupArq); o -Modo Desfazer nao recria impressora ausente." 'Error'
         }
     } catch {
         $i.Acao = 'falha'
@@ -262,3 +272,6 @@ try {
 } catch { Write-Log "aviso: tarefa $TAREFA nao removida: $_" }
 if (@($itens | Where-Object { $_.Acao -eq 'falha' -or $_.Acao -eq 'ausente' }).Count -gt 0) { exit 1 }
 exit 0
+} finally {
+    if ($tem) { try { $mutex.ReleaseMutex() } catch { } }
+}
