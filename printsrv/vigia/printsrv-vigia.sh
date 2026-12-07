@@ -12,8 +12,8 @@ AGORA="${AGORA:-$(date +%s)}"
 read -r -a LOG_CMD <<< "$LOGGER"
 log() { "${LOG_CMD[@]}" "$1"; }
 
-if ! SITUACAO="$("$DOCKER" inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTEINER" 2>/dev/null)"; then
-  log "contêiner não encontrado ($CONTEINER)"
+if ! SITUACAO="$("$DOCKER" inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTEINER" 2>&1)"; then
+  log "inspect falhou ($CONTEINER): $SITUACAO"
   exit 1
 fi
 
@@ -47,4 +47,4 @@ esac
 RC=$?
 printf '%s%s\n' "$MANTER" "$AGORA" > "$ESTADO"
 log "reiniciado ($SITUACAO, $ACAO rc=$RC)"
-exit 0
+exit "$RC"

@@ -12,10 +12,11 @@ LOGMSG="$TMP/logger.log"
 cat > "$TMP/docker" <<EOS
 #!/usr/bin/env bash
 if [ "\$1" = "inspect" ]; then
-  [ "\${FAKE_INSPECT_RC:-0}" -ne 0 ] && exit "\$FAKE_INSPECT_RC"
+  [ "\${FAKE_INSPECT_RC:-0}" -ne 0 ] && { echo "Error: No such object: printserver" >&2; exit "\$FAKE_INSPECT_RC"; }
   printf '%s\n' "\$FAKE_INSPECT"; exit 0
 fi
 echo "docker \$*" >> "$CHAMADAS"
+exit "\${FAKE_ACAO_RC:-0}"
 EOS
 cat > "$TMP/logger" <<EOS
 #!/usr/bin/env bash
@@ -35,7 +36,7 @@ confere() {
 AGORA=1800000000
 roda() { # inspect [rc_inspect]; usa $ESTADO; devolve código de saída
   : > "$CHAMADAS"; : > "$LOGMSG"
-  FAKE_INSPECT="$1" FAKE_INSPECT_RC="${2:-0}" DOCKER="$TMP/docker" LOGGER="$TMP/logger -t x" \
+  FAKE_INSPECT="$1" FAKE_INSPECT_RC="${2:-0}" FAKE_ACAO_RC="${3:-0}" DOCKER="$TMP/docker" LOGGER="$TMP/logger -t x" \
     ESTADO="$ESTADO" AGORA="$AGORA" bash "$VIGIA"
   echo $?
 }
@@ -66,7 +67,7 @@ rm -f "$ESTADO"
 confere "inexistente sai 1" "1" "$(roda "" 1)"
 confere "inexistente não chama docker" "" "$(cat "$CHAMADAS")"
 confere "inexistente não grava estado" "0" "$(linhas)"
-case "$(cat "$LOGMSG")" in *"contêiner não encontrado"*) echo "ok: log não encontrado";; *) echo "FALHA: log não encontrado"; FALHAS=$((FALHAS+1));; esac
+case "$(cat "$LOGMSG")" in *"inspect falhou (printserver): Error: No such object"*) echo "ok: log inspect falhou";; *) echo "FALHA: log inspect falhou"; FALHAS=$((FALHAS+1));; esac
 
 # 3 reinícios na última hora: limite
 printf '%s\n' $((AGORA-100)) $((AGORA-1000)) $((AGORA-3000)) > "$ESTADO"
@@ -80,5 +81,11 @@ printf '%s\n' $((AGORA-4000)) $((AGORA-5000)) $((AGORA-90000)) $((AGORA-100)) > 
 confere "antigos não contam: sai 0" "0" "$(roda "true unhealthy")"
 confere "antigos: restart feito" "docker restart printserver" "$(cat "$CHAMADAS")"
 confere "poda > 1 dia, mantém demais + novo" "4" "$(linhas)"
+
+# restart falha (rc 3): conta a tentativa, registra rc e propaga o código
+rm -f "$ESTADO"
+confere "restart rc=3 sai 3" "3" "$(roda "true unhealthy" 0 3)"
+confere "restart rc=3 conta tentativa" "1" "$(linhas)"
+case "$(cat "$LOGMSG")" in *"rc=3"*) echo "ok: log rc=3";; *) echo "FALHA: log rc=3"; FALHAS=$((FALHAS+1));; esac
 
 if [ "$FALHAS" -eq 0 ]; then echo "TODOS OK"; else echo "$FALHAS falha(s)"; exit 1; fi

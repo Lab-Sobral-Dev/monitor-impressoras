@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Instala o vigia do printserver. Uso: sudo bash instalar.sh
 set -eu
+# ATENÇÃO: para parar o contêiner de propósito (manutenção), rode antes
+#   sudo systemctl stop printsrv-vigia.timer
+# senão o vigia sobe o contêiner de novo em até 1 minuto.
 if [ "$(id -u)" -ne 0 ]; then
   echo "Rode como root: sudo bash $0" >&2
   exit 1

@@ -29,3 +29,8 @@ Dentro do contêiner (`sudo docker exec printserver ...`):
 3. Rodar de verdade: `/opt/printsrv/filas.sh /opt/printsrv/filas.conf`. A última linha é `OK n / FALHOU m`.
 
 Rodar o `filas.sh` de novo abre uma janela de alguns segundos por fila em que as impressões não são capturadas (entre as duas chamadas do `lpadmin`, a fila aponta direto para a impressora). Rodar fora do expediente.
+
+## Vigia do contêiner
+
+O vigia (`vigia/instalar.sh`, via sudo) reinicia o `printserver` quando fica unhealthy ou parado (máx. 3 vezes por hora).
+Para parar o contêiner de propósito, rode antes `sudo systemctl stop printsrv-vigia.timer`; senão o vigia o sobe de novo em até 1 minuto.
