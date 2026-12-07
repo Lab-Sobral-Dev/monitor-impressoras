@@ -18,7 +18,7 @@ executar() {
   ERRO="$("$@" 2>&1)"
 }
 
-# Remove espaços no início e no fim.
+# Remove espaÃ§os no inÃ­cio e no fim.
 aparar() {
   local v="$1"
   v="${v#"${v%%[![:space:]]*}"}"
