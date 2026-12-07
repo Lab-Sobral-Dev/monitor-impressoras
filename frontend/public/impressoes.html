@@ -145,9 +145,9 @@
   }
 
   async function abrir(id, n = 1) {
-    const x = registros.find(r => r.id === id);
+    const x = registros.find(r => String(r.id) === String(id));
     if (!x) return;
-    selecionado = id; pagina = n;
+    selecionado = x.id; pagina = n;
     renderLista();
     const visor = document.getElementById('visor'), minha = ++reqArq;
     liberarArquivo();
