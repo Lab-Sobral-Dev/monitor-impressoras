@@ -311,4 +311,23 @@ describe('limpeza de 90 dias', () => {
         expect(q).toHaveLength(2);
         expect(q.some(x => x.fim === null)).toBe(true);
     });
+
+    test('falha real ao apagar (não ENOENT) mantém a linha; as demais são removidas', async () => {
+        await executar('DELETE FROM impressoes_conteudo');
+        const ruim = await inserir('o5', iso(95), JSON.stringify(['2026/09/5.pdf']));
+        const boa = await inserir('o6', iso(96), JSON.stringify(['2026/09/6.pdf']));
+        // Diretório não vazio no lugar do arquivo: rm sem recursive falha com erro diferente de ENOENT.
+        fs.mkdirSync(path.join(DIR, '2026/09/5.pdf'), { recursive: true });
+        fs.writeFileSync(path.join(DIR, '2026/09/5.pdf/x'), 'x');
+        criarArquivo('2026/09/6.pdf');
+        const erro = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        expect(await limpar()).toBe(1);
+
+        erro.mockRestore();
+        const linhas = await consultarTodos('SELECT id FROM impressoes_conteudo');
+        expect(linhas.map(l => l.id)).toEqual([ruim]);
+        expect(fs.existsSync(path.join(DIR, '2026/09/6.pdf'))).toBe(false);
+        expect(boa).not.toBe(ruim);
+    });
 });

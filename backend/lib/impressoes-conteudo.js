@@ -73,12 +73,20 @@ async function confirmarRemoto({ fetchImpl, baseUrl, token, origemId }) {
 }
 
 // Remove restos (.tmp ou arquivos finais) de uma tentativa anterior para este id.
-async function limparRestos(dir, ano, mes, id) {
+// Com estrito=true, só ENOENT é ignorado; qualquer outra falha é propagada (usado na retenção).
+async function limparRestos(dir, ano, mes, id, estrito = false) {
     const pasta = path.join(dir, ano, mes);
     let nomes;
-    try { nomes = await fs.promises.readdir(pasta); } catch { return; }
+    try { nomes = await fs.promises.readdir(pasta); } catch (e) {
+        if (estrito && e.code !== 'ENOENT') throw e;
+        return;
+    }
     for (const nome of nomes) {
-        if (nome.startsWith(`${id}.`) || nome.startsWith(`${id}-p`)) await apagarSilencioso(path.join(pasta, nome));
+        if (nome.startsWith(`${id}.`) || nome.startsWith(`${id}-p`)) {
+            const alvo = path.join(pasta, nome);
+            if (estrito) await fs.promises.rm(alvo, { force: true }); // force ignora só ENOENT
+            else await apagarSilencioso(alvo);
+        }
     }
 }
 
@@ -209,17 +217,22 @@ async function limparConteudosAntigos({ executar, consultarTodos, dir, dias = 90
         'SELECT id, arquivos, impresso_em FROM impressoes_conteudo WHERE impresso_em < ?', [limite]);
     let removidas = 0;
     for (const linha of antigas) {
-        let lista = [];
-        try { lista = JSON.parse(linha.arquivos) || []; } catch { /* NULL ou inválido: só restos por id */ }
-        for (const rel of lista) {
-            const alvo = path.resolve(dir, String(rel));
-            if (alvo.startsWith(path.resolve(dir) + path.sep)) await apagarSilencioso(alvo); // ENOENT ignorado
+        try {
+            let lista = [];
+            try { lista = JSON.parse(linha.arquivos) || []; } catch { /* NULL ou inválido: só restos por id */ }
+            for (const rel of lista) {
+                const alvo = path.resolve(dir, String(rel));
+                if (alvo.startsWith(path.resolve(dir) + path.sep)) await fs.promises.rm(alvo, { force: true }); // ENOENT ignorado
+            }
+            const data = new Date(linha.impresso_em);
+            if (!isNaN(data)) {
+                await limparRestos(dir, String(data.getUTCFullYear()), String(data.getUTCMonth() + 1).padStart(2, '0'), linha.id, true);
+            }
+            removidas += (await executar('DELETE FROM impressoes_conteudo WHERE id = ?', [linha.id])).changes;
+        } catch (e) {
+            // Mantém a linha para tentar de novo no próximo ciclo (evita arquivo órfão sem registro).
+            console.error(`Limpeza do conteúdo ${linha.id}: ${e.message}`);
         }
-        const data = new Date(linha.impresso_em);
-        if (!isNaN(data)) {
-            await limparRestos(dir, String(data.getUTCFullYear()), String(data.getUTCMonth() + 1).padStart(2, '0'), linha.id);
-        }
-        removidas += (await executar('DELETE FROM impressoes_conteudo WHERE id = ?', [linha.id])).changes;
     }
     await executar('DELETE FROM printsrv_quedas WHERE fim IS NOT NULL AND fim < ?', [limite]);
     return removidas;
