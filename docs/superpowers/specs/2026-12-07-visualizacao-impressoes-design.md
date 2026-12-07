@@ -137,6 +137,7 @@ O usuário pediu (07/12) que uma queda do PRINTSRV não pare a impressão, mesmo
   - O mapa impressora → IP direto vem do mesmo arquivo de mapa usado pela GPO.
   - O estado (normal ou contingência) fica num arquivo local, e cada troca vai para o log de eventos do Windows.
 - **Antes de ir para todos:** confirmar, em cada modelo, que a impressão IPP direta com o driver IPP Class funciona. As impressoras que não aceitarem ficam sem contingência e são listadas no design final.
+- **Resultado (07/12):** `Get-Printer-Attributes` direto respondeu OK nas 11 impressoras com IPP (consulta feita do .216). Ficam **sem contingência**: contabilidade (.20, sem IPP) e recepção (.8, só IPPS: o Windows não cria a porta Internet com `https://192.86.221.8:631/ipp/print`).
 - **Ponto fraco aceito:** impressões feitas em contingência **não são capturadas**. O PRINTSRV registra as janelas de queda, vindas do vigia e do Zabbix, e a aba "Visualização de impressões" mostra o aviso "PRINTSRV fora de HH:MM a HH:MM — impressões desse período não foram capturadas".
 
 ### Manutenção do .216
