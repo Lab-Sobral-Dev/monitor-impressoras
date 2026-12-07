@@ -47,7 +47,7 @@ Describe 'Get-DecisaoImpressora' {
         $d.Fila | Should Be 'rh'
     }
     It 'compara URL direta sem diferenciar maiusculas' {
-        (Decidir 'Internet Port' '' 'HTTPS://192.86.221.8:631/IPP/PRINT').Acao | Should Be 'em-contingencia'
+        (Decidir 'Internet Port' '' 'HTTP://192.86.221.13:631/IPP/PRINT').Acao | Should Be 'em-contingencia'
     }
     It 'ignora Internet Port fora do mapa' {
         $d = Decidir 'Internet Port' '' 'http://outro:631/ipp/print'
