@@ -156,13 +156,16 @@ function New-ImpressoraComoAlvo {
     # Cria a impressora conforme o alvo e espera ela aparecer.
     #  Tipo 'ipp'  : printui /if com o driver IPP Class apontando para $Alvo.Url
     #  Tipo 'porta': Add-Printer com $Alvo.Driver e $Alvo.Porta (cria a porta TCP/IP com $Alvo.Ip se faltar)
-    param([string]$Nome, [hashtable]$Alvo, [int]$EsperaSegundos)
+    #  /q: printui sem janela de erro (como SYSTEM, uma janela na sessao 0 travaria para sempre).
+    #  printui que passa de $LimitePrintuiSegundos (URL que nao responde) e encerrado.
+    param([string]$Nome, [hashtable]$Alvo, [int]$EsperaSegundos, [int]$LimitePrintuiSegundos = 60)
     try {
         if ($Alvo.Tipo -eq 'ipp') {
-            $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u'
+            $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u /q'
             $proc = Start-Process -FilePath 'rundll32' -ArgumentList $args2 -PassThru -WindowStyle Hidden
-            $limite = (Get-Date).AddSeconds(60)
+            $limite = (Get-Date).AddSeconds($LimitePrintuiSegundos)
             while ($proc -and -not $proc.HasExited -and (Get-Date) -lt $limite) { Start-Sleep -Milliseconds 500 }
+            if ($proc -and -not $proc.HasExited) { try { $proc.Kill() } catch { } }
         } else {
             if (-not (Get-PrinterPort -Name $Alvo.Porta -ErrorAction SilentlyContinue)) {
                 Add-PrinterPort -Name $Alvo.Porta -PrinterHostAddress $Alvo.Ip -ErrorAction Stop
@@ -192,16 +195,149 @@ function Remove-ImpressoraConfirmada {
 }
 
 function Invoke-TrocaComVolta {
-    # Remove a impressora, cria o $Alvo e, se falhar, recria o $Volta.
-    # Devolve 'ok' (alvo criado), 'revertido' (voltou ao estado anterior), 'ausente' (impressora sumiu)
-    # ou 'mantido' (a remocao nao foi confirmada: nada foi criado e a impressora ficou como estava).
-    param([string]$Nome, [hashtable]$Alvo, [hashtable]$Volta, [int]$EsperaSegundos = 15, [int]$EsperaRemocaoSegundos = 10)
+    # Remove a impressora, cria o $Alvo e, se falhar, recria o $Volta; se o $Volta tambem falhar e houver
+    # $Reserva (o original do backup.json, tipo 'porta', que funciona sem rede), recria a $Reserva.
+    # Devolve 'ok' (alvo criado), 'revertido' (voltou ao estado anterior), 'reserva' (recriada pelo backup),
+    # 'ausente' (impressora sumiu) ou 'mantido' (a remocao nao foi confirmada: nada foi criado e a impressora ficou como estava).
+    param([string]$Nome, [hashtable]$Alvo, [hashtable]$Volta, [hashtable]$Reserva = $null, [int]$EsperaSegundos = 15, [int]$EsperaRemocaoSegundos = 10)
     if (-not (Remove-ImpressoraConfirmada -Nome $Nome -EsperaSegundos $EsperaRemocaoSegundos)) { return 'mantido' }
     if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Alvo -EsperaSegundos $EsperaSegundos) { return 'ok' }
     # a tentativa pode ter deixado algo pela metade
     if (-not (Remove-ImpressoraConfirmada -Nome $Nome -EsperaSegundos $EsperaRemocaoSegundos)) { return 'mantido' }
     if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Volta -EsperaSegundos $EsperaSegundos) { return 'revertido' }
+    if ($Reserva) {
+        if (-not (Remove-ImpressoraConfirmada -Nome $Nome -EsperaSegundos $EsperaRemocaoSegundos)) { return 'mantido' }
+        if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Reserva -EsperaSegundos $EsperaSegundos) { return 'reserva' }
+    }
     return 'ausente'
+}
+
+function Get-ImpressorasARecuperar {
+    # Entradas do backup cuja impressora nao existe mais (nem como '<nome> (Copiar n)'): devem ser recriadas
+    # com o driver e a porta originais. Lista de existentes vazia = leitura nao confiavel: nao recupera nada.
+    param($Backup, [string[]]$Existentes, [string]$Filtro = '*')
+    $nomes = @($Existentes | Where-Object { $_ })
+    if ($nomes.Count -eq 0) { return @() }
+    $saida = @()
+    foreach ($b in @($Backup | Where-Object { $_ })) {
+        $n = [string]$b.Nome
+        if ([string]::IsNullOrWhiteSpace($n) -or $n -notlike $Filtro) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$b.Driver) -or [string]::IsNullOrWhiteSpace([string]$b.Porta)) { continue }
+        $padrao = '^' + [regex]::Escape($n) + ' \((Copiar|Copy) \d+\)$'
+        $existe = $false
+        foreach ($e in $nomes) { if ($e -ieq $n -or $e -match $padrao) { $existe = $true; break } }
+        if (-not $existe) { $saida += $b }
+    }
+    return $saida
+}
+
+function Invoke-RecuperarDoBackup {
+    # Recria a impressora com o driver e a porta do backup (cria a porta TCP/IP se faltar). $true se apareceu.
+    param([Parameter(Mandatory)]$Entrada, [int]$EsperaSegundos = 15)
+    return (New-ImpressoraComoAlvo -Nome ([string]$Entrada.Nome) -EsperaSegundos $EsperaSegundos `
+        -Alvo @{ Tipo = 'porta'; Driver = [string]$Entrada.Driver; Porta = [string]$Entrada.Porta; Ip = [string]$Entrada.Ip })
+}
+
+function Read-BackupPrintsrv {
+    # Le backup.json. Ausente/vazio: lista vazia. Ilegivel: lanca erro (quem chama decide).
+    param([Parameter(Mandatory)][string]$Caminho)
+    if (-not (Test-Path -LiteralPath $Caminho)) { return @() }
+    $txt = Get-Content -LiteralPath $Caminho -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($txt)) { return @() }
+    return @($txt | ConvertFrom-Json | ForEach-Object { $_ })
+}
+
+function Get-HostPortaDaUrl {
+    # http://h:631/x -> @{ Host = 'h'; Porta = 631 }. URL invalida: $null.
+    param([string]$Url)
+    $u = $null
+    if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$u)) { return $null }
+    if ([string]::IsNullOrWhiteSpace($u.Host) -or $u.Port -le 0) { return $null }
+    return @{ Host = $u.Host; Porta = $u.Port }
+}
+
+function Wait-FilaVazia {
+    # Espera a fila esvaziar (Remove-PrintJob e assincrono no spooler). $true se esvaziou no prazo.
+    param([Parameter(Mandatory)][string]$Nome, [int]$EsperaSegundos = 30)
+    $fim = (Get-Date).AddSeconds($EsperaSegundos)
+    do {
+        if ((Get-QtdTrabalhos $Nome) -eq 0) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $fim)
+    return $false
+}
+
+function Get-MotivoAdiarTrocar {
+    # '' = pode trocar; senao o motivo para adiar a troca inteira nesta passada.
+    param([bool]$PrintsrvResponde, [string]$ModoContingencia)
+    if ($ModoContingencia -eq 'contingencia') { return 'contingencia ativa (estado.json)' }
+    if (-not $PrintsrvResponde) { return 'PRINTSRV fora' }
+    return ''
+}
+
+function Read-EstadoTrocar {
+    # trocar-estado.json: contadores por impressora das trocas revertidas (Falhas, Ultima). Ausente/ilegivel: vazio.
+    param([Parameter(Mandatory)][string]$Caminho)
+    $r = @{}
+    if (-not (Test-Path -LiteralPath $Caminho)) { return $r }
+    try {
+        $j = Get-Content -LiteralPath $Caminho -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($c in $j.PSObject.Properties) { $r[$c.Name] = @{ Falhas = [int]$c.Value.Falhas; Ultima = [string]$c.Value.Ultima } }
+    } catch { return @{} }
+    return $r
+}
+
+function Save-EstadoTrocar {
+    param([Parameter(Mandatory)][string]$Caminho, [Parameter(Mandatory)][hashtable]$Contadores)
+    $json = ConvertTo-Json -InputObject $Contadores -Depth 4
+    $tmp = "$Caminho.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $Caminho -Force
+}
+
+$SID_SYSTEM = 'S-1-5-18'
+$SID_ADMINS = 'S-1-5-32-544'
+
+function Get-AclResumo {
+    # Dono, protecao e regras (por SID) de um arquivo/pasta, no formato que Test-AclEndurecida le.
+    param([Parameter(Mandatory)][string]$Caminho)
+    $acl = Get-Acl -LiteralPath $Caminho
+    $sidT = [System.Security.Principal.SecurityIdentifier]
+    $regras = @()
+    foreach ($r in $acl.GetAccessRules($true, $true, $sidT)) {
+        $regras += [pscustomobject]@{ Sid = $r.IdentityReference.Value; Direitos = $r.FileSystemRights; Heranca = $r.InheritanceFlags; Tipo = [string]$r.AccessControlType }
+    }
+    return [pscustomobject]@{ DonoSid = $acl.GetOwner($sidT).Value; Protegida = $acl.AreAccessRulesProtected; Regras = $regras }
+}
+
+function Test-AclEndurecida {
+    # $true se: dono SYSTEM ou Administradores; heranca desligada; so regras Allow de SYSTEM e Administradores;
+    # e cada um dos dois com controle total herdavel por pastas e arquivos ((OI)(CI)F).
+    param($Resumo)
+    if ($null -eq $Resumo) { return $false }
+    if ($Resumo.DonoSid -ne $SID_SYSTEM -and $Resumo.DonoSid -ne $SID_ADMINS) { return $false }
+    if (-not $Resumo.Protegida) { return $false }
+    $regras = @($Resumo.Regras | Where-Object { $_ })
+    foreach ($r in $regras) {
+        if ([string]$r.Tipo -ne 'Allow') { return $false }
+        if ($r.Sid -ne $SID_SYSTEM -and $r.Sid -ne $SID_ADMINS) { return $false }
+    }
+    $full = [int][System.Security.AccessControl.FileSystemRights]::FullControl
+    $genericAll = 0x10000000
+    $oici = [int][System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    foreach ($sid in $SID_SYSTEM, $SID_ADMINS) {
+        $temFull = $false; $temHeranca = $false
+        foreach ($r in @($regras | Where-Object { $_.Sid -eq $sid })) {
+            $d = [int64]$r.Direitos
+            $ehFull = ((($d -band $full) -eq $full) -or (($d -band $genericAll) -ne 0))
+            if ($ehFull) {
+                $temFull = $true
+                if (([int][System.Security.AccessControl.InheritanceFlags]$r.Heranca -band $oici) -eq $oici) { $temHeranca = $true }
+            }
+        }
+        if (-not ($temFull -and $temHeranca)) { return $false }
+    }
+    return $true
 }
 
 function Invoke-RecriarImpressora {
@@ -317,12 +453,12 @@ function Save-EstadoContingencia {
 }
 
 function Test-PodeTentarDeNovo {
-    # Trocas que falharam: ate 12 tentativas seguidas a cada passada; depois, so uma por hora.
-    param([int]$Falhas, [string]$Ultima, [datetime]$Agora)
-    if ($Falhas -lt 12 -or [string]::IsNullOrWhiteSpace($Ultima)) { return $true }
+    # Trocas que falharam: ate $Limite tentativas seguidas a cada passada; depois, so uma a cada $IntervaloMinutos.
+    param([int]$Falhas, [string]$Ultima, [datetime]$Agora, [int]$Limite = 12, [int]$IntervaloMinutos = 60)
+    if ($Falhas -lt $Limite -or [string]::IsNullOrWhiteSpace($Ultima)) { return $true }
     $u = [datetime]::MinValue
     if (-not [datetime]::TryParse($Ultima, [ref]$u)) { return $true }
-    return (($Agora - $u).TotalMinutes -ge 60)
+    return (($Agora - $u).TotalMinutes -ge $IntervaloMinutos)
 }
 
 function Test-DeveAvisarSemCaptura {
@@ -382,7 +518,7 @@ function Set-PadraoDosSids {
     param([string[]]$Sids, [string]$Nome, [scriptblock]$Log = { param($m) })
     foreach ($sid in $Sids) {
         try {
-            Set-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -Value "$Nome,winspool,Ne00:"
+            Set-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -Value "$Nome,winspool,Ne00:" -ErrorAction Stop
             & $Log "padrao restaurada para $Nome em $sid"
         } catch { & $Log "falha ao restaurar padrao de $Nome em ${sid}: $_" }
     }
@@ -394,4 +530,4 @@ function Get-QtdTrabalhos {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE

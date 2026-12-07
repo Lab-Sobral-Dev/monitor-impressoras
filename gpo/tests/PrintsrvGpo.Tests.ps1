@@ -425,3 +425,210 @@ Describe 'retentativas da contingencia' {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }
 }
+
+Describe 'Get-ImpressorasARecuperar' {
+    $bk = @(
+        [pscustomobject]@{ Nome = 'A'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' },
+        [pscustomobject]@{ Nome = 'B'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' },
+        [pscustomobject]@{ Nome = 'C'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' },
+        [pscustomobject]@{ Nome = 'ZZ teste gpo 1'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' },
+        [pscustomobject]@{ Nome = 'E'; Driver = ''; Porta = 'P'; Ip = '1.1.1.1' }
+    )
+    It 'devolve so as do backup que nao existem' {
+        $r = @(Get-ImpressorasARecuperar -Backup $bk -Existentes @('a', 'C', 'ZZ teste gpo 1'))
+        $r.Count | Should Be 1
+        $r[0].Nome | Should Be 'B'
+    }
+    It 'nao recria quando existe a copia (Copiar n) / (Copy n)' {
+        $r = @(Get-ImpressorasARecuperar -Backup $bk -Existentes @('A', 'B (Copiar 1)', 'C (Copy 2)', 'ZZ teste gpo 1'))
+        $r.Count | Should Be 0
+    }
+    It 'respeita o filtro -SomenteNomes' {
+        $r = @(Get-ImpressorasARecuperar -Backup $bk -Existentes @('Outra') -Filtro 'ZZ teste gpo*')
+        $r.Count | Should Be 1
+        $r[0].Nome | Should Be 'ZZ teste gpo 1'
+    }
+    It 'ignora entrada sem driver ou porta' {
+        @(Get-ImpressorasARecuperar -Backup $bk -Existentes @('Outra') -Filtro 'E').Count | Should Be 0
+    }
+    It 'lista de existentes vazia nunca recupera nada (spooler fora / leitura falhou)' {
+        @(Get-ImpressorasARecuperar -Backup $bk -Existentes @()).Count | Should Be 0
+    }
+    It 'backup vazio' {
+        @(Get-ImpressorasARecuperar -Backup @() -Existentes @('X')).Count | Should Be 0
+    }
+}
+
+Describe 'Invoke-TrocaComVolta: reserva do backup' {
+    $global:R = @{ Add = $false }
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:R.Add = $false }
+    # printui nunca cria (PRINTSRV e equipamento fora)
+    Mock -ModuleName PrintsrvGpo Start-Process { [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { [pscustomobject]@{ Name = 'P' } }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
+    Mock -ModuleName PrintsrvGpo Add-Printer { $global:R.Add = $true }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        if ($global:R.Add) { return [pscustomobject]@{ Name = 'ZZ'; PortName = 'P'; DriverName = 'D' } }
+        return $null
+    }
+    It "alvo e volta ipp falham: recria pelo backup e devolve 'reserva'" {
+        $global:R.Add = $false
+        $r = Invoke-TrocaComVolta -Nome 'ZZ' -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -Volta @{ Tipo = 'ipp'; Url = 'http://c/d' } `
+            -Reserva @{ Tipo = 'porta'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' } -EsperaSegundos 1 -EsperaRemocaoSegundos 1
+        $r | Should Be 'reserva'
+        Assert-MockCalled -ModuleName PrintsrvGpo Start-Process -Times 2 -Exactly
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1 -Exactly
+    }
+    It "sem reserva continua 'ausente'" {
+        $global:R.Add = $false
+        $r = Invoke-TrocaComVolta -Nome 'ZZ' -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -Volta @{ Tipo = 'ipp'; Url = 'http://c/d' } -EsperaSegundos 1 -EsperaRemocaoSegundos 1
+        $r | Should Be 'ausente'
+    }
+}
+
+Describe 'Invoke-RecuperarDoBackup (com mocks)' {
+    $global:K = @{ Add = $false; PortaCriada = $false }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { $null }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { $global:K.PortaCriada = $true }
+    Mock -ModuleName PrintsrvGpo Add-Printer { $global:K.Add = $true }
+    Mock -ModuleName PrintsrvGpo Get-Printer { if ($global:K.Add) { [pscustomobject]@{ Name = 'ZZ'; PortName = 'P'; DriverName = 'D' } } }
+    It 'cria a porta que falta e a impressora com driver e porta do backup' {
+        Invoke-RecuperarDoBackup -Entrada ([pscustomobject]@{ Nome = 'ZZ'; Driver = 'D'; Porta = 'P'; Ip = '1.1.1.1' }) -EsperaSegundos 1 | Should Be $true
+        $global:K.PortaCriada | Should Be $true
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1 -Exactly -ParameterFilter { $Name -eq 'ZZ' -and $DriverName -eq 'D' -and $PortName -eq 'P' }
+    }
+}
+
+Describe 'New-ImpressoraComoAlvo: printui' {
+    It 'usa /q e mata o printui que passa do limite' {
+        InModuleScope PrintsrvGpo {
+            $global:P = @{ Morto = $false; Args = '' }
+            Mock Start-Process {
+                $global:P.Args = $ArgumentList
+                $o = [pscustomobject]@{ HasExited = $false }
+                $o | Add-Member -MemberType ScriptMethod -Name Kill -Value { $global:P.Morto = $true }
+                $o
+            }
+            Mock Get-Printer { $null }
+            New-ImpressoraComoAlvo -Nome 'ZZ' -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -EsperaSegundos 1 -LimitePrintuiSegundos 1 | Should Be $false
+            $global:P.Morto | Should Be $true
+            $global:P.Args | Should Match ' /q$'
+        }
+    }
+}
+
+Describe 'Get-HostPortaDaUrl' {
+    It 'extrai host e porta' {
+        $r = Get-HostPortaDaUrl 'http://192.86.221.13:631/ipp/print'
+        $r.Host | Should Be '192.86.221.13'; $r.Porta | Should Be 631
+    }
+    It 'porta padrao do esquema' { (Get-HostPortaDaUrl 'http://x/ipp').Porta | Should Be 80 }
+    It 'URL invalida devolve nulo' { Get-HostPortaDaUrl 'nao e url' | Should Be $null }
+}
+
+Describe 'Test-PodeTentarDeNovo com limite e intervalo' {
+    $agora = [datetime]'2026-12-07 12:00:00'
+    It 'troca horaria: 3 falhas e depois uma vez por dia' {
+        Test-PodeTentarDeNovo -Falhas 2 -Ultima '2026-12-07 11:00:00' -Agora $agora -Limite 3 -IntervaloMinutos 1440 | Should Be $true
+        Test-PodeTentarDeNovo -Falhas 3 -Ultima '2026-12-07 11:00:00' -Agora $agora -Limite 3 -IntervaloMinutos 1440 | Should Be $false
+        Test-PodeTentarDeNovo -Falhas 3 -Ultima '2026-12-06 11:59:00' -Agora $agora -Limite 3 -IntervaloMinutos 1440 | Should Be $true
+    }
+}
+
+Describe 'Get-MotivoAdiarTrocar' {
+    It 'libera com PRINTSRV respondendo e modo normal' { Get-MotivoAdiarTrocar -PrintsrvResponde $true -ModoContingencia 'normal' | Should Be '' }
+    It 'adia com PRINTSRV fora' { Get-MotivoAdiarTrocar -PrintsrvResponde $false -ModoContingencia 'normal' | Should Match 'PRINTSRV fora' }
+    It 'adia em contingencia' { Get-MotivoAdiarTrocar -PrintsrvResponde $true -ModoContingencia 'contingencia' | Should Match 'contingencia' }
+}
+
+Describe 'Read-EstadoTrocar / Save-EstadoTrocar' {
+    $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $arq = Join-Path $dir 'trocar-estado.json'
+    It 'ausente ou corrompido: vazio' {
+        (Read-EstadoTrocar -Caminho $arq).Count | Should Be 0
+        [System.IO.File]::WriteAllText($arq, '{ x')
+        (Read-EstadoTrocar -Caminho $arq).Count | Should Be 0
+    }
+    It 'grava e le os contadores, sem temporario' {
+        Save-EstadoTrocar -Caminho $arq -Contadores @{ 'ZZ a' = @{ Falhas = 2; Ultima = '2026-12-07 10:00:00' } }
+        (Test-Path "$arq.tmp") | Should Be $false
+        $e = Read-EstadoTrocar -Caminho $arq
+        $e['ZZ a'].Falhas | Should Be 2
+        $e['ZZ a'].Ultima | Should Be '2026-12-07 10:00:00'
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
+
+Describe 'Read-BackupPrintsrv' {
+    $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $arq = Join-Path $dir 'backup.json'
+    It 'ausente: lista vazia' { @(Read-BackupPrintsrv -Caminho $arq).Count | Should Be 0 }
+    It 'le uma unica entrada como lista' {
+        [System.IO.File]::WriteAllText($arq, '[{"Nome":"A","Driver":"D","Porta":"P","Ip":"1.1.1.1"}]')
+        $b = @(Read-BackupPrintsrv -Caminho $arq)
+        $b.Count | Should Be 1; $b[0].Driver | Should Be 'D'
+    }
+    It 'ilegivel: lanca erro' {
+        [System.IO.File]::WriteAllText($arq, '[{ x')
+        { Read-BackupPrintsrv -Caminho $arq } | Should Throw
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
+
+Describe 'Test-AclEndurecida' {
+    $full = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $oici = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    function Regra($sid, $dir, $her, $tipo = 'Allow') { [pscustomobject]@{ Sid = $sid; Direitos = $dir; Heranca = $her; Tipo = $tipo } }
+    $boa = [pscustomobject]@{ DonoSid = 'S-1-5-32-544'; Protegida = $true; Regras = @((Regra 'S-1-5-18' $full $oici), (Regra 'S-1-5-32-544' $full $oici)) }
+    It 'aceita a ACL endurecida' { Test-AclEndurecida -Resumo $boa | Should Be $true }
+    It 'aceita dono SYSTEM' {
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-18'; Protegida = $true; Regras = $boa.Regras }
+        Test-AclEndurecida -Resumo $r | Should Be $true
+    }
+    It 'aceita a forma dividida (FullControl na pasta + GENERIC_ALL herdavel)' {
+        $ga = [Enum]::ToObject([System.Security.AccessControl.FileSystemRights], 268435456)
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-32-544'; Protegida = $true; Regras = @(
+            (Regra 'S-1-5-18' $full 'None'), (Regra 'S-1-5-18' $ga $oici), (Regra 'S-1-5-32-544' $full 'None'), (Regra 'S-1-5-32-544' $ga $oici)) }
+        Test-AclEndurecida -Resumo $r | Should Be $true
+    }
+    It 'recusa dono usuario' {
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-21-1-2-3-1001'; Protegida = $true; Regras = $boa.Regras }
+        Test-AclEndurecida -Resumo $r | Should Be $false
+    }
+    It 'recusa heranca ativa' {
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-32-544'; Protegida = $false; Regras = $boa.Regras }
+        Test-AclEndurecida -Resumo $r | Should Be $false
+    }
+    It 'recusa ACE extra (Users)' {
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-32-544'; Protegida = $true; Regras = @($boa.Regras) + @(Regra 'S-1-5-32-545' ([System.Security.AccessControl.FileSystemRights]::ReadAndExecute) $oici) }
+        Test-AclEndurecida -Resumo $r | Should Be $false
+    }
+    It 'recusa quando falta o Full do SYSTEM' {
+        $r = [pscustomobject]@{ DonoSid = 'S-1-5-32-544'; Protegida = $true; Regras = @(Regra 'S-1-5-32-544' $full $oici) }
+        Test-AclEndurecida -Resumo $r | Should Be $false
+    }
+    It 'recusa nulo' { Test-AclEndurecida -Resumo $null | Should Be $false }
+    It 'pasta temporaria comum (ACL herdada) nao e endurecida' {
+        $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $res = Get-AclResumo -Caminho $dir
+            $res.DonoSid | Should Match '^S-1-'
+            Test-AclEndurecida -Resumo $res | Should Be $false
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+    }
+}
+
+Describe 'Wait-FilaVazia' {
+    It 'devolve true quando a fila esvazia' {
+        $global:W = 0
+        Mock -ModuleName PrintsrvGpo Get-PrintJob { $global:W++; if ($global:W -lt 3) { @([pscustomobject]@{ Id = 1 }) } else { @() } }
+        Wait-FilaVazia -Nome 'ZZ' -EsperaSegundos 10 | Should Be $true
+    }
+    It 'devolve false quando nao esvazia no prazo' {
+        Mock -ModuleName PrintsrvGpo Get-PrintJob { @([pscustomobject]@{ Id = 1 }) }
+        Wait-FilaVazia -Nome 'ZZ' -EsperaSegundos 1 | Should Be $false
+    }
+}
