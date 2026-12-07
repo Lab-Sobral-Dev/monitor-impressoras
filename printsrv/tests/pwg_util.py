@@ -11,7 +11,7 @@ SINCRONIA = b'RaS2'
 TAMANHO_CABECALHO = 1796
 
 
-def cabecalho(largura, altura, bits_por_cor, bits_por_pixel, espaco_cor, dpi=300, dpi_y=None):
+def cabecalho(largura, altura, bits_por_cor, bits_por_pixel, espaco_cor, dpi=300, dpi_y=None, ordem_cor=0):
     h = bytearray(TAMANHO_CABECALHO)
     h[0:9] = b'PwgRaster'
     struct.pack_into('>II', h, 276, dpi, dpi if dpi_y is None else dpi_y)
@@ -19,7 +19,8 @@ def cabecalho(largura, altura, bits_por_cor, bits_por_pixel, espaco_cor, dpi=300
     struct.pack_into('>I', h, 376, altura)
     struct.pack_into('>I', h, 384, bits_por_cor)
     struct.pack_into('>I', h, 388, bits_por_pixel)
-    struct.pack_into('>I', h, 392, largura * max(1, bits_por_pixel // 8))
+    struct.pack_into('>I', h, 392, (largura * bits_por_pixel + 7) // 8)
+    struct.pack_into('>I', h, 396, ordem_cor)
     struct.pack_into('>I', h, 400, espaco_cor)
     return bytes(h)
 

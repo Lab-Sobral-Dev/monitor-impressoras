@@ -1,13 +1,15 @@
 import os
 import sys
 import tempfile
+import re
 import unittest
+import weakref
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PIL import Image  # noqa: E402
+from PIL import Image, PdfParser  # noqa: E402
 
 import captura_conversao as conv  # noqa: E402
 import pwg_util  # noqa: E402
@@ -88,6 +90,13 @@ class ConversaoTest(unittest.TestCase):
         self.assertTrue(dados.startswith(b'%PDF'))
         self.assertIn(b'/DCTDecode', dados)  # imagens embutidas como JPEG (arquivo menor)
 
+    def test_faixas_pequenas_dao_a_mesma_imagem(self):
+        caminho = self.pwg_gray()
+        inteiras = [img.tobytes() for img, _ in conv.ler_pwg(caminho)]
+        with mock.patch.object(conv, 'LINHAS_FAIXA', 7):  # repetição r=29 atravessa várias faixas
+            em_faixas = [img.tobytes() for img, _ in conv.ler_pwg(caminho)]
+        self.assertEqual(em_faixas, inteiras)
+
     def test_pwg_rgb(self):
         cab = pwg_util.cabecalho(2, 2, 8, 24, SRGB)
         caminho = self.escrever('rgb.pwg', pwg_util.arquivo((cab, b'\x01\x01\xff\x00\x00')))
@@ -133,14 +142,16 @@ class ConversaoTest(unittest.TestCase):
         self.assertEqual(dpi, 100)
 
     def test_pdf_falha_vira_jpg(self):
-        salvar = Image.Image.save
+        original = conv._SaidaPdf.pagina
+        chamadas = []
 
-        def falso(img, fp, format=None, **kw):
-            if (format or '').upper() == 'PDF':
+        def falha_na_segunda(saida, *args):
+            chamadas.append(1)
+            if len(chamadas) == 2:  # o 1.pdf já tem a página 1 escrita
                 raise OSError('sem PDF')
-            return salvar(img, fp, format, **kw)
+            return original(saida, *args)
 
-        with mock.patch.object(Image.Image, 'save', falso):
+        with mock.patch.object(conv._SaidaPdf, 'pagina', falha_na_segunda):
             r = conv.converter(self.pwg_gray(), self.destino)
         self.assertEqual(r, {'tipo': 'jpg', 'arquivos': 2, 'paginas_contadas': 2})
         self.assertEqual(sorted(os.listdir(self.destino)), ['1.jpg', '2.jpg'])
@@ -171,22 +182,126 @@ class ConversaoTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.destino), [])
 
     def test_falha_no_meio_apaga_parciais(self):
-        salvar = Image.Image.save
+        original = conv._SaidaJpg.pagina
         chamadas = []
 
-        def falso(img, fp, format=None, **kw):
-            fmt = (format or '').upper()
-            if fmt == 'PDF':
-                raise OSError('sem PDF')
-            chamadas.append(fp)
-            if len(chamadas) == 2:
+        def falha_na_segunda(saida, *args):
+            chamadas.append(1)
+            if len(chamadas) == 2:  # o 1.jpg já foi escrito
                 raise OSError('disco cheio')
-            return salvar(img, fp, format, **kw)
+            return original(saida, *args)
 
-        with mock.patch.object(Image.Image, 'save', falso):
+        with mock.patch.object(conv._SaidaPdf, 'pagina', side_effect=OSError('sem PDF')), \
+                mock.patch.object(conv._SaidaJpg, 'pagina', falha_na_segunda):
             r = conv.converter(self.pwg_gray(), self.destino)
         self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': None})
         self.assertEqual(os.listdir(self.destino), [])
+
+    def test_apagar_engole_oserror(self):
+        with mock.patch.object(conv.os, 'remove', side_effect=PermissionError('em uso')):
+            conv._apagar(['x'])  # não pode propagar
+
+    def pwg_paginas(self, n, nome='multi.pwg'):
+        cab = pwg_util.cabecalho(40, 30, 8, 8, SGRAY)
+        return self.escrever(nome, pwg_util.arquivo(*[(cab, bytes([29, 39, 10 * k])) for k in range(n)]))
+
+    def test_pdf_de_varias_paginas(self):
+        r = conv.converter(self.pwg_paginas(5), self.destino)
+        self.assertEqual(r, {'tipo': 'pdf', 'arquivos': 1, 'paginas_contadas': 5})
+        caminho = os.path.join(self.destino, '1.pdf')
+        with open(caminho, 'rb') as f:
+            dados = f.read()
+        self.assertEqual(len(re.findall(rb'/Type\s*/Page(?![a-z])', dados)), 5)
+        self.assertEqual(dados.count(b'/DCTDecode'), 5)
+        pdf = PdfParser.PdfParser(caminho)  # estrutura válida (xref, trailer, árvore de páginas)
+        self.assertEqual(len(pdf.pages), 5)
+        pdf.close()
+
+    def test_uma_pagina_viva_por_vez(self):
+        """Ao decodificar cada página, nenhuma imagem anterior pode continuar na memória."""
+        vivas = []
+        decodificar = conv._decodificar_pagina
+        pagina_pdf = conv._SaidaPdf.pagina
+
+        def checar():
+            self.assertEqual([r for r in vivas if r() is not None], [])
+
+        def criar(*args, **kw):
+            checar()
+            img = decodificar(*args, **kw)
+            vivas.append(weakref.ref(img))
+            return img
+
+        def gravar(saida, img, *args):
+            vivas.append(weakref.ref(img))
+            return pagina_pdf(saida, img, *args)
+
+        with mock.patch.object(conv, '_decodificar_pagina', criar), \
+                mock.patch.object(conv._SaidaPdf, 'pagina', gravar):
+            r = conv.converter(self.pwg_paginas(4), self.destino)
+        self.assertEqual(r['paginas_contadas'], 4)
+        self.assertEqual(len(vivas), 8)
+
+    def test_limite_de_paginas(self):
+        criadas = []
+        frombytes = Image.frombytes
+
+        def criar(*args, **kw):
+            criadas.append(1)
+            return frombytes(*args, **kw)
+
+        with mock.patch.object(conv, 'PAGINAS_MAXIMAS', 2), \
+                mock.patch.object(conv.Image, 'frombytes', criar):
+            r = conv.converter(self.pwg_paginas(3), self.destino)
+        self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': 3})
+        self.assertEqual(os.listdir(self.destino), [])
+        self.assertEqual(len(criadas), 2)  # a 3ª página só é contada, não decodificada
+
+    def media_box(self):
+        with open(os.path.join(self.destino, '1.pdf'), 'rb') as f:
+            dados = f.read()
+        m = re.search(rb'/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]', dados)
+        return float(m.group(1)), float(m.group(2)), dados
+
+    def test_pagina_abaixo_de_150dpi_mantem_tamanho(self):
+        cab = pwg_util.cabecalho(40, 30, 8, 8, SGRAY, dpi=100)
+        conv.converter(self.escrever('d100.pwg', pwg_util.arquivo((cab, bytes([29, 39, 0])))), self.destino)
+        largura, altura, dados = self.media_box()
+        self.assertAlmostEqual(largura, 40 * 72 / 100, places=2)
+        self.assertAlmostEqual(altura, 30 * 72 / 100, places=2)
+        self.assertIn(b'/Width 40 /Height 30', dados)
+
+    def test_dpi_diferente_nos_eixos(self):
+        cab = pwg_util.cabecalho(40, 30, 8, 8, SGRAY, dpi=600, dpi_y=300)
+        conv.converter(self.escrever('d600.pwg', pwg_util.arquivo((cab, bytes([29, 39, 0])))), self.destino)
+        largura, altura, dados = self.media_box()
+        self.assertIn(b'/Width 10 /Height 15', dados)  # 40*150/600 x 30*150/300
+        self.assertAlmostEqual(largura, 40 * 72 / 600, places=2)
+        self.assertAlmostEqual(altura, 30 * 72 / 300, places=2)
+
+    def test_ordem_de_cor_nao_suportada(self):
+        cab = pwg_util.cabecalho(2, 1, 8, 24, SRGB, ordem_cor=1)
+        caminho = self.escrever('banda.pwg', pwg_util.arquivo((cab, b'\x00\x80')))
+        with self.assertRaises(ValueError):
+            list(conv.ler_pwg(caminho))
+
+    def test_1bit_cinza(self):
+        cab = pwg_util.cabecalho(10, 1, 1, 1, SGRAY)
+        # sGray 1 bit: 0 = preto. 1 byte 0x00 (8 pixels pretos) e o resto branco.
+        caminho = self.escrever('g1.pwg', pwg_util.arquivo((cab, b'\x00\x00\x00\x80')))
+        (img, _), = list(conv.ler_pwg(caminho))
+        self.assertEqual([img.getpixel((x, 0)) for x in range(10)], [0] * 8 + [255] * 2)
+        r = conv.converter(caminho, self.destino)
+        self.assertEqual(r['tipo'], 'pdf')
+        self.assertIn(b'/DeviceGray', self.media_box()[2])
+
+    def test_1bit_k(self):
+        cab = pwg_util.cabecalho(10, 2, 1, 1, K)
+        # K 1 bit: 1 = preto. Linha com r=1: 0xF0 (4 pretos, 4 brancos) e o resto branco.
+        caminho = self.escrever('k1.pwg', pwg_util.arquivo((cab, b'\x01\x00\xf0\x80')))
+        (img, _), = list(conv.ler_pwg(caminho))
+        for y in (0, 1):
+            self.assertEqual([img.getpixel((x, y)) for x in range(10)], [0] * 4 + [255] * 6)
 
     def test_tamanho_absurdo_rejeitado(self):
         for largura, altura in ((0, 10), (10, 0), (20001, 10), (19000, 19000)):

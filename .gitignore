@@ -8,3 +8,4 @@ backend/.env
 .playwright-mcp/
 .superpowers/
 printsrv/.env
+__pycache__/
