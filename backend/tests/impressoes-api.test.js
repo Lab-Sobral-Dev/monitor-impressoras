@@ -82,7 +82,7 @@ test('dias=5 cai no padrão 7', async () => {
 });
 
 test('lista traz forma esperada, exclui em andamento e usa modelo/fila', async () => {
-    const res = await request(app).get('/api/impressoes').query({ usuario: 'zz.' }).set(auth(sessao));
+    const res = await request(app).get('/api/impressoes').query({ busca: 'zz.' }).set(auth(sessao));
     const docs = res.body.registros.map(r => r.documento);
     expect(docs).not.toContain('Em andamento');
     const r1 = res.body.registros.find(r => r.documento === 'Relatorio Mensal');
@@ -91,7 +91,7 @@ test('lista traz forma esperada, exclui em andamento e usa modelo/fila', async (
     const sem = res.body.registros.find(r => r.documento === 'Sem Dono');
     expect(sem.setor).toBe('Sem setor');
     expect(sem.impressora).toBe('FILA-DESC');
-    const filtrado = await request(app).get('/api/impressoes').query({ setor: 'Sem setor', usuario: 'zz.' }).set(auth(sessao));
+    const filtrado = await request(app).get('/api/impressoes').query({ setor: 'Sem setor', busca: 'zz.' }).set(auth(sessao));
     expect(filtrado.body.registros.map(r => r.documento)).toEqual(['Sem Dono']);
 });
 
@@ -150,4 +150,13 @@ test('admin sem a marca recebe 403 nas três rotas', async () => {
         expect(res.status).toBe(403);
     }
     expect((await request(app).get('/api/impressoes')).status).toBe(401);
+});
+
+test('usuario filtra por igualdade exata (maria não traz mariana)', async () => {
+    await inserir({ job: 11, ip: '10.99.0.1', usuario: 'yy.maria', documento: 'DocMaria', em: iso(1) });
+    await inserir({ job: 12, ip: '10.99.0.1', usuario: 'yy.mariana', documento: 'DocMariana', em: iso(1) });
+    const res = await request(app).get('/api/impressoes').query({ usuario: 'yy.maria' }).set(auth(sessao));
+    expect(res.body.registros.map(r => r.documento)).toEqual(['DocMaria']);
+    const curinga = await request(app).get('/api/impressoes').query({ usuario: 'yy.%' }).set(auth(sessao));
+    expect(curinga.body.registros).toHaveLength(0);
 });

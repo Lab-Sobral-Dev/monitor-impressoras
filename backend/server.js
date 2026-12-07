@@ -1538,8 +1538,8 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
         const condicoes = ['c.arquivos IS NOT NULL', 'c.impresso_em >= ?'];
         const params = [limite];
         if (req.query.usuario) {
-            condicoes.push('c.usuario LIKE ?');
-            params.push(`%${req.query.usuario}%`);
+            condicoes.push('c.usuario = ?');
+            params.push(String(req.query.usuario));
         }
         if (req.query.busca) {
             condicoes.push('(c.usuario LIKE ? OR c.documento LIKE ?)');
