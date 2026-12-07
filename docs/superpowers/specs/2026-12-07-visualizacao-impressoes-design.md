@@ -30,7 +30,11 @@ A TI precisa ver **o conteúdo** do que cada pessoa imprime, e não só quem imp
 - **Hoje quase tudo vai direto ao IP da impressora.** No PC da TI, só a fila `PIXMA130` passa pelo PRINTSRV. Para capturar o conteúdo, todas as impressoras precisam passar por ele.
 - **Os drivers dos fabricantes não servem.** O UFR II da Canon e o driver da Epson geram formatos fechados, que não dá para converter. Por isso, os PCs vão usar o **Microsoft IPP Class Driver**, que envia PDF ou PWG-raster.
 - Os PCs estão no domínio, então a troca pode ser distribuída por **GPO**.
-- O PRINTSRV (CUPS, 192.86.221.216) já tem um serviço HTTP na porta 8631, com chave `X-API-Key`. Ele entrega o `page_log` e o `job_pages` ao Tinta Branca a cada 5 minutos (`coletarImpressoes` em `backend/server.js`). Esse serviço vem do projeto `nexus-labsobral`, que **não está neste repositório**, e o acesso SSH ao .216 **ainda não foi obtido**.
+- **Como o PRINTSRV é hoje** (lido no servidor em 07/12/2026): é um contêiner Docker `printserver` em `suporte@192.86.221.216:~/printserver`, com `Dockerfile`, `docker-compose.yml`, `pagelog_api.py`, `backend-pagecount.py`, `smb.conf` e `supervisord.conf`.
+  - Imagem Ubuntu 24.04 com CUPS, mais Samba ligado ao AD (LABSOBRALNET), mais a API do log na porta 8631. Os volumes são `printserver_cups_logs`, `printserver_cups_config` e `printserver_samba_state`.
+  - Hoje existe **uma fila só**, a `PIXMA130`. Ela é raw, compartilhada por SMB, e usa o backend próprio `pagecount://ip:porta`. Esse backend repassa os bytes para a 9100 e mede as páginas por SNMP, gravando em `job_pages.log`.
+  - O contêiner **não tem** cups-filters, ghostscript nem poppler.
+  - O SSH funciona com chave para o usuário `suporte`. O `sudo` pede senha, e o Docker só funciona com sudo, então reconstruir e reiniciar o contêiner exige o usuário.
 - O Tinta Branca roda em Docker, com o volume `db_data` montado em `/data`.
 - Entra no Tinta Branca só quem passou pela permissão `ti.monitoramento.read` do Gestão. Quem entra sem cadastro prévio vira **admin**.
 
@@ -63,8 +67,10 @@ O usuário escolheu o **A** e aceitou trocar para o driver genérico **em todas*
 
 ### 1. PRINTSRV (.216): captura e conversão
 
-- Uma fila CUPS por impressora, com o mesmo nome que os PCs usam. Cada fila é **IPP Everywhere/driverless** (`lpadmin -m everywhere`) apontando para o IP da impressora.
-- O CUPS guarda o arquivo do trabalho (`PreserveJobFiles`), ou um filtro/backend copia o conteúdo na entrada. O formato que chega do driver IPP do Windows é PDF ou PWG-raster.
+- Uma fila CUPS por impressora, com o mesmo nome que os PCs usam. Cada fila é **IPP Everywhere/driverless** (`lpadmin -m everywhere`) e passa a usar um backend próprio, `captura`, que envolve o backend `ipp` padrão: o device-uri fica `captura:ipp://<ip>/ipp/print`, ou `captura:socket://<ip>:9100` para impressoras sem IPP.
+- **Onde a cópia é feita:** no backend `captura`, seguindo o modelo do `pagecount` que já existe. Antes de repassar o trabalho ao backend real, ele copia o **documento original enviado pelo PC**, que fica no spool do CUPS em `/var/spool/cups/d<job, 5 dígitos>-001`, para `/var/spool/captura/`. O backend roda como root (0700), como o `pagecount`, então consegue ler o spool. A cópia fica protegida por `try` e **nunca** impede a impressão. O formato que chega do driver IPP do Windows é PDF ou PWG-raster; isso ainda precisa ser confirmado na primeira impressão de teste.
+- A contagem de páginas por SNMP do `pagecount` passa para dentro do `captura`, para a aba de Auditoria continuar funcionando.
+- `Dockerfile`: entram `cups-filters`, `ghostscript` e `poppler-utils`; `/var/spool/captura` vira um volume novo, `printserver_captura`.
 - Conversão:
   - **PDF:** guardado como está.
   - **PWG-raster/URF:** convertido para PDF (cups-filters `rastertopdf`/ghostscript). Se falhar, vira JPG, uma imagem por página.
@@ -114,8 +120,10 @@ Guardar o conteúdo do que é impresso é tratamento de dados pessoais. Antes de
 
 ## Pendências
 
-- **Acesso SSH ao .216**, ou o repositório `nexus-labsobral`. Sem isso, a parte 1 não começa. As senhas testadas até agora foram recusadas.
-- Confirmar no servidor o formato real que chega do driver IPP do Windows (PDF ou PWG) e se o `cups-filters` está instalado.
+- Os arquivos do PRINTSRV não estão em nenhum repositório git, só na pasta do servidor. Antes de mexer, fazer um backup da pasta (`printserver.bak.AAAAMMDD`) e colocar a pasta sob git.
+- Os comandos com `sudo` (build e restart do contêiner, `lpadmin` via `docker exec`) são rodados pelo usuário, ou ele informa a senha do sudo num momento em que decidir.
+- Confirmar, na primeira impressão de teste, o formato que chega do driver IPP do Windows (PDF ou PWG) e o nome de usuário que chega (com ou sem o domínio).
+- Hoje há **um contêiner só** para todas as filas. Se ele cair, ninguém imprime. Fica `restart: unless-stopped` mais um alerta do Zabbix na porta 631.
 
 ## Fica a critério de quem constrói
 
