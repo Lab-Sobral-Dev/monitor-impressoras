@@ -27,6 +27,7 @@
     .lista-imp tr.linha:hover { background: var(--bg); }
     .lista-imp tr.linha:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .lista-imp tr.linha[aria-selected="true"] { background: var(--accent-claro); }
+    .so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .selo { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 800; color: #fff; background: var(--accent); }
     .selo.nd { background: none; color: var(--mt); font-weight: 600; padding: 0; }
     .visor { flex: 1 1 auto; min-height: 280px; display: flex; flex-direction: column; padding: 12px 16px; gap: 8px; }
@@ -43,6 +44,7 @@
 <script src="admin-auth.js"></script>
 <script>requireAuth(); if (!podeVerImpressoes()) location.replace(firstAllowedPage()); initTheme();</script>
 
+<div id="status" class="so-leitor" role="status" aria-live="polite"></div>
 <div id="avisoTopo" aria-live="polite"></div>
 <div class="vista">
   <aside class="col">
@@ -57,8 +59,8 @@
     <div class="itens" id="setores" aria-label="Setores e pessoas"><p class="vazio">Carregando…</p></div>
   </aside>
   <section class="direita" aria-label="Impressões">
-    <div class="lista-imp" id="lista" aria-live="polite"></div>
-    <div class="visor" id="visor" aria-live="polite"><div class="det-vazio">Escolha uma impressão na lista para visualizar.</div></div>
+    <div class="lista-imp" id="lista"></div>
+    <div class="visor" id="visor"><div class="det-vazio">Escolha uma impressão na lista para visualizar.</div></div>
   </section>
 </div>
 
@@ -144,16 +146,18 @@
     document.getElementById('visor').innerHTML = `<div class="det-vazio">${esc(msg || 'Escolha uma impressão na lista para visualizar.')}</div>`;
   }
 
-  async function abrir(id, n = 1) {
+  const avisar = t => { document.getElementById('status').textContent = t; };
+
+  async function abrir(id, n = 1, foco = null) {
     const x = registros.find(r => String(r.id) === String(id));
     if (!x) return;
     selecionado = x.id; pagina = n;
-    renderLista();
+    document.querySelectorAll('#lista tr.linha').forEach(tr => tr.setAttribute('aria-selected', tr.dataset.id === String(x.id)));
     const visor = document.getElementById('visor'), minha = ++reqArq;
     liberarArquivo();
     const total = Number(x.arquivos) || 0;
-    if (!total) { renderVisorVazio('Conteúdo indisponível para esta impressão.'); return; }
-    renderVisorVazio('Carregando…');
+    if (!total) { renderVisorVazio('Conteúdo indisponível para esta impressão.'); avisar('Conteúdo indisponível para esta impressão.'); return; }
+    renderVisorVazio('Carregando…'); avisar('Carregando…');
     try {
       const r = await fetch(`/api/impressoes/${encodeURIComponent(id)}/arquivo/${n}`, { headers: authHeaders() });
       if (!r.ok) throw new Error(r.status === 404 ? 'Arquivo não encontrado.' : 'Erro ao carregar o arquivo (HTTP ' + r.status + ').');
@@ -166,12 +170,14 @@
           ${jpg && total > 1 ? `<span style="margin-left:auto"></span><button type="button" id="ant" aria-label="Página anterior" ${n <= 1 ? 'disabled' : ''}>◀</button><span>Página ${n} de ${total}</span><button type="button" id="prox" aria-label="Próxima página" ${n >= total ? 'disabled' : ''}>▶</button>` : ''}
         </div>
         <div class="visor-corpo">${jpg ? `<img src="${urlAtual}" alt="Página ${n} de ${total} do documento">` : `<iframe src="${urlAtual}" title="Documento impresso"></iframe>`}</div>`;
-      document.getElementById('ant')?.addEventListener('click', () => abrir(id, n - 1));
-      document.getElementById('prox')?.addEventListener('click', () => abrir(id, n + 1));
+      document.getElementById('ant')?.addEventListener('click', () => abrir(id, n - 1, 'ant'));
+      document.getElementById('prox')?.addEventListener('click', () => abrir(id, n + 1, 'prox'));
+      if (foco) { const alvo = document.getElementById(foco); const outro = document.getElementById(foco === 'ant' ? 'prox' : 'ant'); (alvo && !alvo.disabled ? alvo : outro)?.focus(); }
+      avisar(total > 1 ? `Página ${n} de ${total}` : 'Documento carregado');
     } catch (e) {
       if (minha !== reqArq) return;
       console.error(e);
-      visor.innerHTML = `<div class="det-vazio erro" style="color:var(--no)">${esc(e.message)}</div>`;
+      visor.innerHTML = `<div class="det-vazio erro" style="color:var(--no)">${esc(e.message)}</div>`; avisar(e.message);
     }
   }
 
