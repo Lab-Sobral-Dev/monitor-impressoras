@@ -50,7 +50,7 @@
 
 ---
 
-### Tarefa 1: módulo de decisão e mapa
+### Task 1: módulo de decisão e mapa
 
 **Files:**
 - Create: `gpo/PrintsrvGpo.psm1`, `gpo/mapa.csv`, `gpo/tests/PrintsrvGpo.Tests.ps1`
@@ -77,7 +77,7 @@
 - [ ] **Passo 4:** Pester passa.
 - [ ] **Passo 5:** commit `feat(gpo): modulo de decisao e mapa das impressoras`.
 
-### Tarefa 2: script de troca (Inventario / Trocar / Desfazer)
+### Task 2: script de troca (Inventario / Trocar / Desfazer)
 
 **Files:**
 - Create: `gpo/printsrv-gpo.ps1`
@@ -133,7 +133,7 @@
   Anotar a saída no relatório da tarefa.
 - [ ] **Passo 6:** commit `feat(gpo): script de troca com inventario, backup e desfazer`.
 
-### Tarefa 3: contingência
+### Task 3: contingência
 
 **Files:**
 - Create: `gpo/printsrv-contingencia.ps1`
@@ -162,7 +162,7 @@
   Atenção: a tarefa agendada, se registrada, também roda nesse meio tempo. Desabilitar com `Disable-ScheduledTask` durante o teste.
 - [ ] **Passo 6:** commit `feat(gpo): contingencia direta quando o PRINTSRV cai`.
 
-### Tarefa 4: validar o IPP direto de cada impressora
+### Task 4: validar o IPP direto de cada impressora
 
 **Files:**
 - Create: `gpo/testar-ipp-direto.ps1`
@@ -176,7 +176,7 @@
 - [ ] **Passo 3: o Windows aceita `https` na porta Internet?** Criar `ZZ teste gpo https` com `printui /if /r 'https://192.86.221.8:631/ipp/print'`, ver se é criada e apagar. Se não for criada, esvaziar a `direta` da recepção.
 - [ ] **Passo 4:** atualizar o mapa e a spec ("Antes de ir para todos": quais ficam sem contingência). Commit `chore(gpo): valida IPP direto das impressoras`.
 
-### Tarefa 5: passo a passo da GPO e inventário no PC da TI
+### Task 5: passo a passo da GPO e inventário no PC da TI
 
 **Files:**
 - Create: `gpo/LEIA-ME.md`
@@ -202,7 +202,7 @@
 - [ ] **Passo 2:** rodar `printsrv-gpo.ps1 -Modo Inventario` (sem filtro, sem `-Relatorio`) como admin no PC da TI, que não muda nada, e colar o relatório local no relatório da tarefa. Isso mostra o que a troca faria nas impressoras reais desse PC.
 - [ ] **Passo 3:** commit `docs(gpo): passo a passo da GPO`.
 
-### Tarefa 6: implantação com o usuário (sem código)
+### Task 6: implantação com o usuário (sem código)
 
 Feita pelo controlador com o usuário, cada passo só depois do "pode" dele:
 
