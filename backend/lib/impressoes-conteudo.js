@@ -34,7 +34,10 @@ async function baixarArquivo({ fetchImpl, baseUrl, token, origemId, n, destino, 
             headers: { 'X-API-Key': token },
             signal: ctrl.signal,
         });
-        if (res.status !== 200) throw new Error(`download HTTP ${res.status}`);
+        if (res.status !== 200) {
+            if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
+            throw new Error(`download HTTP ${res.status}`);
+        }
         const declarado = Number(res.headers.get('content-length'));
         if (declarado > limiteBytes) {
             if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
@@ -67,6 +70,7 @@ async function confirmarRemoto({ fetchImpl, baseUrl, token, origemId }) {
         headers: { 'X-API-Key': token },
         signal: AbortSignal.timeout(TIMEOUT_LISTA_MS),
     });
+    if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
     if (res.status !== 204 && res.status !== 200 && res.status !== 404) {
         throw new Error(`DELETE HTTP ${res.status}`);
     }
@@ -90,10 +94,33 @@ async function limparRestos(dir, ano, mes, id, estrito = false) {
     }
 }
 
+// Avisos que não devem se repetir a cada ciclo de coleta (um por motivo / por item).
+const avisosEmitidos = new Set();
+function avisarUmaVez(chave, mensagem) {
+    if (avisosEmitidos.has(chave)) return;
+    avisosEmitidos.add(chave);
+    console.warn(mensagem);
+}
+
+// Valida e normaliza o item vindo do PRINTSRV; devolve a data em ISO (UTC) ou null se inválido.
+function validarItem(item) {
+    const data = new Date(item.impresso_em);
+    if (item.impresso_em == null || isNaN(data) || !item.fila || !Number.isFinite(Number(item.job_id)) || item.job_id === null || item.job_id === '') {
+        return null;
+    }
+    return data.toISOString();
+}
+
 // arquivos NULL = em andamento (download ainda não concluído); '[]' = sem arquivo legítimo.
 async function processarItem(item, ctx) {
     const { executar, consultarTodos, baseUrl, token, dir, fetchImpl, agora, limiteBytes } = ctx;
     const origemId = String(item.id);
+    const impressoEm = validarItem(item);
+    if (!impressoEm) {
+        avisarUmaVez(`item:${origemId}`, `Conteúdo de impressão ${origemId}: item inválido (data, fila ou job_id); ignorado e não confirmado.`);
+        return false;
+    }
+    item = { ...item, impresso_em: impressoEm };
     const confirmar = () => confirmarRemoto({ fetchImpl, baseUrl, token, origemId });
 
     let id;
@@ -114,7 +141,7 @@ async function processarItem(item, ctx) {
         if (!existente || existente.arquivos !== null) {
             // Já gravado por completo (confirmação anterior falhou): só confirma de novo.
             await confirmar();
-            return;
+            return true;
         }
         // Coleta anterior interrompida no meio: refaz o download nesta linha.
         id = existente.id;
@@ -163,13 +190,20 @@ async function processarItem(item, ctx) {
         }
     }
 
+    let atualizou;
     try {
-        await executar('UPDATE impressoes_conteudo SET arquivos = ? WHERE id = ?', [JSON.stringify(relativos), id]);
+        atualizou = await executar('UPDATE impressoes_conteudo SET arquivos = ? WHERE id = ?', [JSON.stringify(relativos), id]);
     } catch (err) {
         await descartarTentativa();
         throw err;
     }
+    if (!atualizou || atualizou.changes === 0) {
+        // A linha sumiu no meio (limpeza de retenção): não deixa arquivo órfão e não confirma.
+        await limparRestos(dir, ano, mes, id);
+        throw new Error('linha removida durante a coleta; arquivos descartados');
+    }
     await confirmar();
+    return true;
 }
 
 async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir, fetchImpl = fetch, agora = () => new Date(), limiteBytes = LIMITE_BYTES }) {
@@ -180,7 +214,15 @@ async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir,
             headers: { 'X-API-Key': token },
             signal: AbortSignal.timeout(TIMEOUT_LISTA_MS),
         });
-        if (res.status !== 200) return { gravados: 0, falhas: 0, alcancavel: false };
+        if (res.status !== 200) {
+            if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
+            if (res.status >= 500) return { gravados: 0, falhas: 0, alcancavel: false };
+            // 404/401/403 etc.: o PRINTSRV respondeu, mas a rota não existe (parte 2 pendente) ou o token está errado.
+            // Não é queda: não abre período de indisponibilidade.
+            const motivo = `HTTP ${res.status} em /api/conteudos`;
+            avisarUmaVez(`lista:${motivo}`, `Coleta de conteúdo das impressões: ${motivo}; verifique a versão do PRINTSRV e o token.`);
+            return { gravados: 0, falhas: 0, alcancavel: null, motivo };
+        }
         itens = (await res.json()).itens || [];
     } catch {
         return { gravados: 0, falhas: 0, alcancavel: false };
@@ -190,8 +232,7 @@ async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir,
     let falhas = 0;
     for (const item of itens) {
         try {
-            await processarItem(item, ctx);
-            gravados++;
+            if (await processarItem(item, ctx)) gravados++;
         } catch (err) {
             falhas++;
             console.error(`Conteúdo de impressão ${item.id}: ${err.message}`);
@@ -202,6 +243,7 @@ async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir,
 
 // Abre uma queda na primeira falha e fecha quando o PRINTSRV volta.
 async function registrarAlcance({ executar, consultarTodos, alcancavel, agora }) {
+    if (alcancavel === null || alcancavel === undefined) return; // indeterminado (404/401/403): não mexe nas quedas
     const abertas = await consultarTodos('SELECT id FROM printsrv_quedas WHERE fim IS NULL');
     if (!alcancavel && abertas.length === 0) {
         await executar('INSERT INTO printsrv_quedas (inicio) VALUES (?)', [agora.toISOString()]);

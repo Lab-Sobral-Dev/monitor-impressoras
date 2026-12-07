@@ -12,7 +12,7 @@ process.env.IMPRESSOES_DIR = DIR;
 jest.mock('net-snmp');
 
 const PDF_BYTES = Buffer.from('%PDF-1.4 conteudo de teste');
-let itens, arquivos, deletados, modoErro, grande, modoStream, falhaN;
+let itens, arquivos, deletados, modoErro, grande, modoStream, falhaN, statusLista;
 let mockServer, mockPort;
 
 function iniciarMock(porta = 0) {
@@ -22,6 +22,7 @@ function iniciarMock(porta = 0) {
             const url = new URL(req.url, 'http://localhost');
             const partes = url.pathname.split('/').filter(Boolean); // api conteudos id n
             if (req.method === 'GET' && partes.length === 2) {
+                if (statusLista) { res.writeHead(statusLista); return res.end(); }
                 const corpo = JSON.stringify({ itens });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(corpo);
@@ -104,7 +105,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-    itens = []; arquivos = {}; deletados = []; modoErro = false; grande = false; modoStream = null; falhaN = null;
+    itens = []; arquivos = {}; deletados = []; modoErro = false; grande = false; modoStream = null; falhaN = null; statusLista = null;
     for (const e of fs.readdirSync(DIR)) fs.rmSync(path.join(DIR, e), { recursive: true, force: true });
     await executar('DELETE FROM impressoes_conteudo');
     await executar('DELETE FROM printsrv_quedas');
@@ -207,7 +208,7 @@ test('JPG com 2 arquivos em que o 2º falha: remove o 1º, sem linha, sem DELETE
 
 test('linha em andamento (arquivos NULL) tem o download refeito e só então confirma', async () => {
     await executar(`INSERT INTO impressoes_conteudo (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
-        VALUES ('a1', 123, 'rh', '192.86.221.130', 'maria.silva', 'PC-RH-01', 'Contrato.docx', 3, 'pdf', NULL, '2026-12-07T12:14:00Z')`);
+        VALUES ('a1', 123, 'rh', '192.86.221.130', 'maria.silva', 'PC-RH-01', 'Contrato.docx', 3, 'pdf', NULL, '2026-12-07T12:14:00.000Z')`);
     const [pre] = await consultarTodos('SELECT id FROM impressoes_conteudo');
     fs.mkdirSync(path.join(DIR, '2026/12'), { recursive: true });
     fs.writeFileSync(path.join(DIR, `2026/12/${pre.id}.pdf.tmp`), 'lixo');
@@ -224,7 +225,7 @@ test('linha em andamento (arquivos NULL) tem o download refeito e só então con
 
 test('linha em andamento cujo download falha continua NULL e não confirma', async () => {
     await executar(`INSERT INTO impressoes_conteudo (origem_id, job_id, fila, usuario, tipo, arquivos, impresso_em)
-        VALUES ('a1', 123, 'rh', 'maria.silva', 'pdf', NULL, '2026-12-07T12:14:00Z')`);
+        VALUES ('a1', 123, 'rh', 'maria.silva', 'pdf', NULL, '2026-12-07T12:14:00.000Z')`);
     itens = [item()];
     modoErro = true;
     await coletar();
@@ -252,6 +253,90 @@ test('PRINTSRV fora abre queda; ao voltar fecha e não abre outra', async () => 
     q = await consultarTodos('SELECT * FROM printsrv_quedas');
     expect(q).toHaveLength(1);
     expect(q[0].fim).toBe('2026-12-07T10:10:00.000Z');
+});
+
+describe('alcance do PRINTSRV', () => {
+    const quedas = () => consultarTodos('SELECT * FROM printsrv_quedas');
+    const ciclo = async () => {
+        const r = await coletar();
+        await lib.registrarAlcance({ executar, consultarTodos, alcancavel: r.alcancavel, agora: new Date() });
+        return r;
+    };
+
+    test('404 na lista não abre queda', async () => {
+        statusLista = 404;
+        const r = await ciclo();
+        expect(r.alcancavel).toBeNull();
+        expect(await quedas()).toEqual([]);
+    });
+
+    test('401 na lista não abre queda', async () => {
+        statusLista = 401;
+        const r = await ciclo();
+        expect(r.alcancavel).toBeNull();
+        expect(await quedas()).toEqual([]);
+    });
+
+    test('500 na lista abre uma queda', async () => {
+        statusLista = 500;
+        const r = await ciclo();
+        expect(r.alcancavel).toBe(false);
+        await ciclo();
+        expect(await quedas()).toHaveLength(1);
+    });
+
+    test('erro de rede abre uma queda', async () => {
+        const r = await coletar({ fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+        expect(r.alcancavel).toBe(false);
+        await lib.registrarAlcance({ executar, consultarTodos, alcancavel: r.alcancavel, agora: new Date() });
+        expect(await quedas()).toHaveLength(1);
+    });
+
+    test('indeterminado (null) não fecha queda aberta', async () => {
+        await lib.registrarAlcance({ executar, consultarTodos, alcancavel: false, agora: new Date() });
+        await lib.registrarAlcance({ executar, consultarTodos, alcancavel: null, agora: new Date() });
+        const q = await quedas();
+        expect(q).toHaveLength(1);
+        expect(q[0].fim).toBeNull();
+    });
+});
+
+describe('validação e normalização de itens', () => {
+    test('data com fuso é gravada em ISO UTC com milissegundos', async () => {
+        itens = [item({ impresso_em: '2026-12-07T09:14:00-03:00' })];
+        await coletar();
+        const [l] = await consultarTodos('SELECT impresso_em FROM impressoes_conteudo');
+        expect(l.impresso_em).toBe('2026-12-07T12:14:00.000Z');
+        expect(deletados).toEqual(['a1']);
+    });
+
+    test.each([
+        ['data inválida', { impresso_em: 'ontem' }],
+        ['fila ausente', { fila: undefined }],
+        ['job_id não numérico', { job_id: 'abc' }],
+    ])('%s: não grava e não confirma', async (_n, extra) => {
+        itens = [item(extra)];
+        const aviso = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        await coletar();
+        await coletar();
+        expect(await consultarTodos('SELECT * FROM impressoes_conteudo')).toEqual([]);
+        expect(deletados).toEqual([]);
+        expect(aviso.mock.calls.filter(c => /ignorado/.test(c[0])).length).toBeLessThanOrEqual(1);
+        aviso.mockRestore();
+    });
+});
+
+test('linha removida durante o download: apaga os arquivos e não confirma', async () => {
+    itens = [item()];
+    const fetchImpl = async (url, opts) => {
+        const res = await fetch(url, opts);
+        if (/\/api\/conteudos\/a1\/1$/.test(url)) await executar('DELETE FROM impressoes_conteudo');
+        return res;
+    };
+    const r = await coletar({ fetchImpl });
+    expect(r.falhas).toBe(1);
+    expect(arquivosEmDisco()).toEqual([]);
+    expect(deletados).toEqual([]);
 });
 
 describe('limpeza de 90 dias', () => {
