@@ -105,7 +105,7 @@ function Merge-Backup {
 
 function Test-PodeMexer {
     param([int]$Trabalhos)
-    return ($Trabalhos -le 0)
+    return ($Trabalhos -eq 0)
 }
 
 function Get-NomeDoDevice {
@@ -137,29 +137,97 @@ function Format-LinhaRelatorio {
     return (($campos | ForEach-Object { ConvertTo-CampoCsv $_ }) -join ';')
 }
 
+function Test-ImpressoraComoAlvo {
+    # $true se a impressora existe com a porta (e, para alvo 'porta', o driver) esperados.
+    param([string]$Nome, [hashtable]$Alvo)
+    $p = Get-Printer -Name $Nome -ErrorAction SilentlyContinue
+    if (-not $p) { return $false }
+    if ($Alvo.Tipo -eq 'ipp') { return ($p.PortName -eq $Alvo.Url) }
+    return ($p.PortName -eq $Alvo.Porta -and $p.DriverName -eq $Alvo.Driver)
+}
+
+function New-ImpressoraComoAlvo {
+    # Cria a impressora conforme o alvo e espera ela aparecer.
+    #  Tipo 'ipp'  : printui /if com o driver IPP Class apontando para $Alvo.Url
+    #  Tipo 'porta': Add-Printer com $Alvo.Driver e $Alvo.Porta (cria a porta TCP/IP com $Alvo.Ip se faltar)
+    param([string]$Nome, [hashtable]$Alvo, [int]$EsperaSegundos)
+    try {
+        if ($Alvo.Tipo -eq 'ipp') {
+            $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u'
+            $proc = Start-Process -FilePath 'rundll32' -ArgumentList $args2 -PassThru -WindowStyle Hidden
+            $limite = (Get-Date).AddSeconds(60)
+            while ($proc -and -not $proc.HasExited -and (Get-Date) -lt $limite) { Start-Sleep -Milliseconds 500 }
+        } else {
+            if (-not (Get-PrinterPort -Name $Alvo.Porta -ErrorAction SilentlyContinue)) {
+                Add-PrinterPort -Name $Alvo.Porta -PrinterHostAddress $Alvo.Ip -ErrorAction Stop
+            }
+            Add-Printer -Name $Nome -DriverName $Alvo.Driver -PortName $Alvo.Porta -ErrorAction Stop
+        }
+    } catch { }
+    $fim = (Get-Date).AddSeconds($EsperaSegundos)
+    do {
+        if (Test-ImpressoraComoAlvo -Nome $Nome -Alvo $Alvo) { return $true }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $fim)
+    return $false
+}
+
+function Invoke-TrocaComVolta {
+    # Remove a impressora, cria o $Alvo e, se falhar, recria o $Volta.
+    # Devolve 'ok' (alvo criado), 'revertido' (voltou ao estado anterior) ou 'ausente' (impressora sumiu).
+    param([string]$Nome, [hashtable]$Alvo, [hashtable]$Volta, [int]$EsperaSegundos = 15)
+    Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
+    if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Alvo -EsperaSegundos $EsperaSegundos) { return 'ok' }
+    # a tentativa pode ter deixado algo pela metade
+    Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
+    if (New-ImpressoraComoAlvo -Nome $Nome -Alvo $Volta -EsperaSegundos $EsperaSegundos) { return 'revertido' }
+    return 'ausente'
+}
+
 function Invoke-RecriarImpressora {
-    # Remove e recria a impressora com o driver IPP Class apontando para a URL.
-    # Se a nova nao aparecer em 15 s, recria a antiga (driver e porta antigos) e devolve $false.
+    # Ida: recria no PRINTSRV (driver IPP Class + URL). Se falhar, volta ao driver e porta antigos.
     param(
         [Parameter(Mandatory)][string]$Nome,
         [Parameter(Mandatory)][string]$Url,
         [Parameter(Mandatory)][string]$DriverAntigo,
-        [Parameter(Mandatory)][string]$PortaAntiga
+        [Parameter(Mandatory)][string]$PortaAntiga,
+        [string]$IpAntigo = '',
+        [int]$EsperaSegundos = 15
     )
-    Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
-    & rundll32 printui.dll,PrintUIEntry /if /b "$Nome" /r "$Url" /m "Microsoft IPP Class Driver" /z /u
-    $fim = (Get-Date).AddSeconds(15)
-    $ok = $false
-    while ((Get-Date) -lt $fim) {
-        $p = Get-Printer -Name $Nome -ErrorAction SilentlyContinue
-        if ($p -and $p.PortName -eq $Url) { $ok = $true; break }
-        Start-Sleep -Milliseconds 500
-    }
-    if (-not $ok) {
-        Remove-Printer -Name $Nome -ErrorAction SilentlyContinue
-        Add-Printer -Name $Nome -DriverName $DriverAntigo -PortName $PortaAntiga -ErrorAction SilentlyContinue
-    }
-    return $ok
+    return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
+        -Alvo @{ Tipo = 'ipp'; Url = $Url } `
+        -Volta @{ Tipo = 'porta'; Driver = $DriverAntigo; Porta = $PortaAntiga; Ip = $IpAntigo }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora -Variable PRINTSRV_BASE
+function Invoke-DesfazerImpressora {
+    # Volta: recria com o driver e a porta do backup. Se falhar, volta para a URL em que estava.
+    param(
+        [Parameter(Mandatory)][string]$Nome,
+        [Parameter(Mandatory)][string]$Driver,
+        [Parameter(Mandatory)][string]$Porta,
+        [Parameter(Mandatory)][string]$Ip,
+        [Parameter(Mandatory)][string]$UrlAtual,
+        [int]$EsperaSegundos = 15
+    )
+    return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
+        -Alvo @{ Tipo = 'porta'; Driver = $Driver; Porta = $Porta; Ip = $Ip } `
+        -Volta @{ Tipo = 'ipp'; Url = $UrlAtual }
+}
+
+function Test-BackupDesfazivel {
+    # Valida uma entrada do backup ANTES de remover a impressora. Devolve '' se ok, ou o motivo.
+    param($Entrada)
+    if ([string]::IsNullOrWhiteSpace([string]$Entrada.Driver)) { return 'driver vazio no backup' }
+    if ([string]::IsNullOrWhiteSpace([string]$Entrada.Porta)) { return 'porta vazia no backup' }
+    if ([string]::IsNullOrWhiteSpace([string]$Entrada.Ip)) { return 'ip vazio no backup' }
+    if (-not (Get-PrinterDriver -Name $Entrada.Driver -ErrorAction SilentlyContinue)) {
+        return "driver '$($Entrada.Driver)' nao esta instalado"
+    }
+    if (-not (Get-PrinterPort -Name $Entrada.Porta -ErrorAction SilentlyContinue) -and
+        [string]$Entrada.Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
+        return "porta '$($Entrada.Porta)' nao existe e o ip do backup nao e valido"
+    }
+    return ''
+}
+
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-DesfazerImpressora, Test-BackupDesfazivel -Variable PRINTSRV_BASE

@@ -80,7 +80,9 @@ function Read-Backup {
 function Save-Backup {
     param($Lista)
     $json = ConvertTo-Json -InputObject @($Lista) -Depth 4
-    [System.IO.File]::WriteAllText($BackupArq, $json, (New-Object System.Text.UTF8Encoding($false)))
+    $tmp = "$BackupArq.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $BackupArq -Force
 }
 
 function Get-CaminhoWindowsUsuario {
@@ -113,9 +115,15 @@ function Set-PadraoDosSids {
     }
 }
 
+function Read-BackupOuSai {
+    try { return @(Read-Backup) }
+    catch { Write-Evento 290 "backup.json ilegivel em ${BackupArq}: $_" 'Error'; exit 1 }
+}
+
 function Get-QtdTrabalhos {
     param([string]$Nome)
-    try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return 0 }
+    # -1 = fila ilegivel: quem chama trata como ocupada (nao mexe).
+    try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
 # --- leitura das impressoras e decisao ---------------------------------------------------------
@@ -165,13 +173,15 @@ if ($Modo -eq 'Inventario') {
 }
 
 if ($Modo -eq 'Trocar') {
-    $backup = @(Read-Backup)
+    $backup = @(Read-BackupOuSai)
     foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq 'trocar' })) {
         $p = $i.Printer; $dec = $i.Decisao; $nome = $p.Name
         try {
-            if (-not (Test-PodeMexer -Trabalhos (Get-QtdTrabalhos $nome))) {
+            $qtd = Get-QtdTrabalhos $nome
+            if (-not (Test-PodeMexer -Trabalhos $qtd)) {
                 $i.Acao = 'adiado'
-                Write-Evento 201 "$nome adiada: ha trabalhos na fila."
+                $i.Decisao.Motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'fila com trabalhos' }
+                Write-Evento 201 "$nome adiada: $($i.Decisao.Motivo)."
                 continue
             }
             if (-not (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue)) {
@@ -182,19 +192,22 @@ if ($Modo -eq 'Trocar') {
             Save-Backup $backup
             # backup gravado em disco: so agora mexe na impressora
             $sids = @(Get-SidsComPadrao $nome)
-            $ok = Invoke-RecriarImpressora -Nome $nome -Url $dec.UrlPrintsrv -DriverAntigo $p.DriverName -PortaAntiga $p.PortName
-            if ($ok) {
+            $res = Invoke-RecriarImpressora -Nome $nome -Url $dec.UrlPrintsrv -DriverAntigo $p.DriverName -PortaAntiga $p.PortName -IpAntigo $dec.Ip
+            if ($res -eq 'ok') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome
                 $i.Acao = 'trocado'
                 Write-Evento 200 "$nome trocada para $($dec.UrlPrintsrv) (era $($p.DriverName) em $($p.PortName))."
-            } else {
+            } elseif ($res -eq 'revertido') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome
                 $i.Acao = 'falha'
-                Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; recriada com $($p.DriverName) em $($p.PortName)." 'Error'
+                Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; a impressora foi recriada com o driver e a porta antigos ($($p.DriverName) em $($p.PortName))." 'Error'
+            } else {
+                $i.Acao = 'ausente'
+                Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. Recriar manualmente com o driver '$($p.DriverName)' e a porta '$($p.PortName)' (dados em $BackupArq) ou rodar -Modo Desfazer." 'Error'
             }
         } catch {
             $i.Acao = 'falha'
-            Write-Evento 290 "${nome} : erro na troca: $_" 'Error'
+            Write-Evento 290 "${nome} : erro na troca: $_ (conferir se a impressora existe; backup em $BackupArq)" 'Error'
         }
     }
     Write-Relatorio
@@ -208,11 +221,12 @@ if ($Modo -eq 'Trocar') {
             Write-Log "tarefa $TAREFA registrada"
         }
     } catch { Write-Log "aviso: tarefa $TAREFA nao registrada: $_" }
+    if (@($itens | Where-Object { $_.Acao -eq 'falha' -or $_.Acao -eq 'ausente' }).Count -gt 0) { exit 1 }
     exit 0
 }
 
 # Desfazer
-$backup = @(Read-Backup)
+$backup = @(Read-BackupOuSai)
 foreach ($b in $backup) {
     $nome = [string]$b.Nome
     if ($nome -notlike $SomenteNomes) { continue }
@@ -223,42 +237,45 @@ foreach ($b in $backup) {
         continue
     }
     try {
-        if (-not (Test-PodeMexer -Trabalhos (Get-QtdTrabalhos $nome))) {
+        $qtd = Get-QtdTrabalhos $nome
+        if (-not (Test-PodeMexer -Trabalhos $qtd)) {
             $i.Acao = 'adiado'
-            Write-Evento 201 "${nome} : desfazer adiado, ha trabalhos na fila."
+            $i.Decisao.Motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'fila com trabalhos' }
+            Write-Evento 201 "${nome} : desfazer adiado: $($i.Decisao.Motivo)."
             continue
         }
-        if (-not (Get-PrinterDriver -Name $b.Driver -ErrorAction SilentlyContinue)) {
-            Write-Evento 290 "${nome} : driver antigo '$($b.Driver)' nao esta instalado; mantida." 'Error'
+        $problema = Test-BackupDesfazivel -Entrada $b
+        if ($problema -ne '') {
+            $i.Acao = 'falha'
+            Write-Evento 290 "${nome} : nao foi possivel desfazer ($problema); a impressora foi mantida." 'Error'
             continue
         }
-        $urlAtual = $i.Printer.PortName
         $sids = @(Get-SidsComPadrao $nome)
-        Remove-Printer -Name $nome
-        try {
-            if (-not (Get-PrinterPort -Name $b.Porta -ErrorAction SilentlyContinue)) {
-                Add-PrinterPort -Name $b.Porta -PrinterHostAddress $b.Ip
-            }
-            Add-Printer -Name $nome -DriverName $b.Driver -PortName $b.Porta
-        } catch {
-            # nao deixa a impressora sumir: volta para a URL em que estava
-            & rundll32 printui.dll,PrintUIEntry /if /b "$nome" /r "$urlAtual" /m "Microsoft IPP Class Driver" /z /u
+        $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.Printer.PortName
+        if ($res -eq 'ok') {
             Set-PadraoDosSids -Sids $sids -Nome $nome
-            throw
+            $i.Acao = 'desfeito'
+            Write-Evento 300 "$nome voltou para $($b.Driver) em $($b.Porta)."
+        } elseif ($res -eq 'revertido') {
+            Set-PadraoDosSids -Sids $sids -Nome $nome
+            $i.Acao = 'falha'
+            Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.Printer.PortName))." 'Error'
+        } else {
+            $i.Acao = 'ausente'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. Recriar manualmente (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip); dados em $BackupArq)." 'Error'
         }
-        Set-PadraoDosSids -Sids $sids -Nome $nome
-        $i.Acao = 'desfeito'
-        Write-Evento 300 "$nome voltou para $($b.Driver) em $($b.Porta)."
     } catch {
         $i.Acao = 'falha'
-        Write-Evento 290 "${nome} : erro ao desfazer: $_" 'Error'
+        Write-Evento 290 "${nome} : erro ao desfazer: $_ (conferir se a impressora existe; backup em $BackupArq)" 'Error'
     }
 }
 Write-Relatorio
 try {
-    if (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue) {
+    $restantes = @($itens | Where-Object { ($_.Decisao.Acao -eq 'ja-no-printsrv' -or $_.Decisao.Acao -eq 'em-contingencia') -and $_.Acao -ne 'desfeito' })
+    if (($SomenteNomes -eq '*' -or $restantes.Count -eq 0) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
         Unregister-ScheduledTask -TaskName $TAREFA -Confirm:$false
         Write-Log "tarefa $TAREFA removida"
     }
 } catch { Write-Log "aviso: tarefa $TAREFA nao removida: $_" }
+if (@($itens | Where-Object { $_.Acao -eq 'falha' -or $_.Acao -eq 'ausente' }).Count -gt 0) { exit 1 }
 exit 0

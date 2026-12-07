@@ -168,3 +168,73 @@ Describe 'Test-DeviceEhImpressora' {
     It 'nao confunde nomes diferentes' { Test-DeviceEhImpressora -Valor 'A,b,winspool,Ne01:' -Nome 'A' | Should Be $false }
     It 'nao confunde prefixo' { Test-DeviceEhImpressora -Valor 'ZZ xy,Canon,1.1.1.1' -Nome 'ZZ x' | Should Be $false }
 }
+
+Describe 'Test-PodeMexer (fila ilegivel)' {
+    It 'trata -1 (fila ilegivel) como ocupada' { Test-PodeMexer -1 | Should Be $false }
+}
+
+Describe 'Invoke-RecriarImpressora (com mocks)' {
+    $url = 'http://192.86.221.216:631/printers/rh'
+    $drv = 'Canon Generic Plus UFR II V240'
+    $porta = '192.86.221.13'
+
+    function Set-Cenario($ippFunciona, $voltaFunciona) {
+        $global:T = @{ Ipp = $false; Add = $false; IppOk = $ippFunciona; VoltaOk = $voltaFunciona; Remocoes = 0 }
+    }
+
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:T.Remocoes++ ; $global:T.Ipp = $false; $global:T.Add = $false }
+    Mock -ModuleName PrintsrvGpo Start-Process { if ($global:T.IppOk) { $global:T.Ipp = $true }; [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { [pscustomobject]@{ Name = $porta } }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
+    Mock -ModuleName PrintsrvGpo Add-Printer { if ($global:T.VoltaOk) { $global:T.Add = $true } }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        if ($global:T.Ipp) { return [pscustomobject]@{ Name = 'ZZ'; PortName = 'http://192.86.221.216:631/printers/rh'; DriverName = 'Microsoft IPP Class Driver' } }
+        if ($global:T.Add) { return [pscustomobject]@{ Name = 'ZZ'; PortName = '192.86.221.13'; DriverName = 'Canon Generic Plus UFR II V240' } }
+        return $null
+    }
+
+    It "devolve 'ok' quando a impressora aparece na URL nova" {
+        Set-Cenario $true $true
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo $drv -PortaAntiga $porta -IpAntigo $porta -EsperaSegundos 1 | Should Be 'ok'
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0
+    }
+    It "devolve 'revertido' quando so a volta ao driver/porta antigos funciona" {
+        Set-Cenario $false $true
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo $drv -PortaAntiga $porta -IpAntigo $porta -EsperaSegundos 1 | Should Be 'revertido'
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1
+    }
+    It "devolve 'ausente' quando nada funciona" {
+        Set-Cenario $false $false
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo $drv -PortaAntiga $porta -IpAntigo $porta -EsperaSegundos 1 | Should Be 'ausente'
+    }
+    It 'Invoke-DesfazerImpressora: ok com driver e porta do backup' {
+        Set-Cenario $true $true
+        Invoke-DesfazerImpressora -Nome 'ZZ' -Driver $drv -Porta $porta -Ip $porta -UrlAtual $url -EsperaSegundos 1 | Should Be 'ok'
+    }
+    It "Invoke-DesfazerImpressora: 'revertido' volta para a URL atual" {
+        Set-Cenario $true $false
+        Invoke-DesfazerImpressora -Nome 'ZZ' -Driver $drv -Porta $porta -Ip $porta -UrlAtual $url -EsperaSegundos 1 | Should Be 'revertido'
+    }
+}
+
+Describe 'Test-BackupDesfazivel (com mocks)' {
+    Mock -ModuleName PrintsrvGpo Get-PrinterDriver { [pscustomobject]@{ Name = 'D' } }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { [pscustomobject]@{ Name = 'P' } }
+    It 'aceita entrada completa' {
+        Test-BackupDesfazivel @{ Driver = 'D'; Porta = 'P'; Ip = '1.2.3.4' } | Should Be ''
+    }
+    It 'recusa campos vazios' {
+        Test-BackupDesfazivel @{ Driver = ''; Porta = 'P'; Ip = '1.2.3.4' } | Should Match 'driver vazio'
+        Test-BackupDesfazivel @{ Driver = 'D'; Porta = ''; Ip = '1.2.3.4' } | Should Match 'porta vazia'
+        Test-BackupDesfazivel @{ Driver = 'D'; Porta = 'P'; Ip = '' } | Should Match 'ip vazio'
+    }
+    It 'recusa driver nao instalado' {
+        Mock -ModuleName PrintsrvGpo Get-PrinterDriver { $null }
+        Test-BackupDesfazivel @{ Driver = 'D'; Porta = 'P'; Ip = '1.2.3.4' } | Should Match 'nao esta instalado'
+    }
+    It 'recusa porta inexistente com ip invalido' {
+        Mock -ModuleName PrintsrvGpo Get-PrinterDriver { [pscustomobject]@{ Name = 'D' } }
+        Mock -ModuleName PrintsrvGpo Get-PrinterPort { $null }
+        Test-BackupDesfazivel @{ Driver = 'D'; Porta = 'P'; Ip = 'abc' } | Should Match 'nao existe'
+    }
+}
