@@ -499,6 +499,9 @@ app.use(helmet({
             ...cspDirectives,
             'script-src':      ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
             'script-src-attr': ["'unsafe-inline'"],
+            // Visualizador de impressões: arquivos baixados com Authorization viram blob:
+            'img-src':   ["'self'", 'data:', 'blob:'],
+            'frame-src': ["'self'", 'blob:'],
             // Libera o embed em iframe pelo Gestão (gestao-sbr) — Protocolo de
             // Acoplamento. Sem isso o Helmet cai no default `frame-ancestors: 'self'`
             // e o navegador bloqueia o embed.
