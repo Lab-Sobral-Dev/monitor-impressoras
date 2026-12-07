@@ -278,7 +278,11 @@ try {
         try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
             $monitor = [string]$pt.PortMonitor; $hostPorta = [string]$pt.PrinterHostAddress
-        } catch { }
+        } catch {
+            Write-Log "aviso: porta de $($p.Name) ilegivel ($_); tarefa de contingencia mantida"
+            $acoesAgora += 'incerta'
+            continue
+        }
         $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa).Acao
     }
     if ((-not (Test-RestamNoPrintsrv -Acoes $acoesAgora)) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {

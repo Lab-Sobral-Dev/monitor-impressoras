@@ -215,10 +215,11 @@ function Invoke-DesfazerImpressora {
 }
 
 function Test-RestamNoPrintsrv {
-    # $true se alguma das acoes (decisoes de todas as impressoras locais) ainda e PRINTSRV ou contingencia.
+    # $true se alguma das acoes (decisoes de todas as impressoras locais) ainda e PRINTSRV ou contingencia,
+    # ou 'incerta' (porta ilegivel: na duvida, conta como restante).
     param([string[]]$Acoes)
     foreach ($a in @($Acoes)) {
-        if ($a -eq 'ja-no-printsrv' -or $a -eq 'em-contingencia') { return $true }
+        if ($a -eq 'ja-no-printsrv' -or $a -eq 'em-contingencia' -or $a -eq 'incerta') { return $true }
     }
     return $false
 }
