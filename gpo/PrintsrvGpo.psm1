@@ -214,6 +214,15 @@ function Invoke-DesfazerImpressora {
         -Volta @{ Tipo = 'ipp'; Url = $UrlAtual }
 }
 
+function Test-RestamNoPrintsrv {
+    # $true se alguma das acoes (decisoes de todas as impressoras locais) ainda e PRINTSRV ou contingencia.
+    param([string[]]$Acoes)
+    foreach ($a in @($Acoes)) {
+        if ($a -eq 'ja-no-printsrv' -or $a -eq 'em-contingencia') { return $true }
+    }
+    return $false
+}
+
 function Test-BackupDesfazivel {
     # Valida uma entrada do backup ANTES de remover a impressora. Devolve '' se ok, ou o motivo.
     param($Entrada)
@@ -230,4 +239,4 @@ function Test-BackupDesfazivel {
     return ''
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-DesfazerImpressora, Test-BackupDesfazivel -Variable PRINTSRV_BASE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-DesfazerImpressora, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE

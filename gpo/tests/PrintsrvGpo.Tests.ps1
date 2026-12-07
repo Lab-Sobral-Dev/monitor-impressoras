@@ -238,3 +238,10 @@ Describe 'Test-BackupDesfazivel (com mocks)' {
         Test-BackupDesfazivel @{ Driver = 'D'; Porta = 'P'; Ip = 'abc' } | Should Match 'nao existe'
     }
 }
+
+Describe 'Test-RestamNoPrintsrv' {
+    It 'e true se alguma impressora ainda esta no PRINTSRV' { Test-RestamNoPrintsrv -Acoes 'ignorar', 'ja-no-printsrv' | Should Be $true }
+    It 'e true em contingencia' { Test-RestamNoPrintsrv -Acoes @('em-contingencia') | Should Be $true }
+    It 'e false quando nenhuma esta' { Test-RestamNoPrintsrv -Acoes 'ignorar', 'trocar' | Should Be $false }
+    It 'e false para lista vazia' { Test-RestamNoPrintsrv -Acoes @() | Should Be $false }
+}

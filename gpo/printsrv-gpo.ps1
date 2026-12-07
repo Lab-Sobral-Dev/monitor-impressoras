@@ -271,8 +271,17 @@ foreach ($b in $backup) {
 }
 Write-Relatorio
 try {
-    $restantes = @($itens | Where-Object { ($_.Decisao.Acao -eq 'ja-no-printsrv' -or $_.Decisao.Acao -eq 'em-contingencia') -and $_.Acao -ne 'desfeito' })
-    if (($SomenteNomes -eq '*' -or $restantes.Count -eq 0) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
+    # le de novo TODAS as impressoras locais (sem o filtro -SomenteNomes) antes de decidir sobre a tarefa
+    $acoesAgora = @()
+    foreach ($p in @(Get-Printer | Where-Object { $_.Type -eq 'Local' })) {
+        $monitor = ''; $hostPorta = ''
+        try {
+            $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
+            $monitor = [string]$pt.PortMonitor; $hostPorta = [string]$pt.PrinterHostAddress
+        } catch { }
+        $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa).Acao
+    }
+    if ((-not (Test-RestamNoPrintsrv -Acoes $acoesAgora)) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
         Unregister-ScheduledTask -TaskName $TAREFA -Confirm:$false
         Write-Log "tarefa $TAREFA removida"
     }
