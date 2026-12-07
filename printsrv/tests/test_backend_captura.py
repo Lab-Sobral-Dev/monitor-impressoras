@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 CAMINHO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'backend-captura.py')
 spec = importlib.util.spec_from_file_location('backend_captura', CAMINHO)
@@ -28,13 +29,13 @@ class BackendCapturaTest(unittest.TestCase):
     def executar(self, caminho, args, env):
         self.chamadas.append((caminho, args, env))
 
-    def rodar(self, argv, env, captura_dir=None):
+    def rodar(self, argv, env, captura_dir=None, **kw):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             rc = captura.main(argv, env, spool_dir=self.spool,
                               captura_dir=captura_dir or self.captura,
                               backend_dir=self.backends, executar=self.executar,
-                              agora=self.agora)
+                              agora=self.agora, **kw)
         return rc, err.getvalue()
 
     def spool_doc(self, job, n, dados):
@@ -111,6 +112,50 @@ class BackendCapturaTest(unittest.TestCase):
         self.assertEqual(len(self.chamadas), 1)
         self.assertIn('WARNING:', err)
         self.assertFalse(os.path.isdir(os.path.join(arquivo, 'tmp')))
+
+    def test_falha_depois_da_copia_limpa_tmp(self):
+        self.spool_doc(42, 1, b'x')
+        with mock.patch.object(captura.os, 'rename', side_effect=OSError('boom')):
+            rc, err = self.rodar([URI_IPP, '42', 'u', 't', '1', ''],
+                                 {'DEVICE_URI': URI_IPP, 'PRINTER': 'rh'})
+        self.assertEqual(len(self.chamadas), 1)
+        self.assertIn('WARNING:', err)
+        self.assertEqual(os.listdir(os.path.join(self.captura, 'tmp')), [])
+        self.assertEqual(self.novos(), [])
+
+    def test_pouco_espaco_pula_captura(self):
+        self.spool_doc(42, 1, b'x')
+        rc, err = self.rodar([URI_IPP, '42', 'u', 't', '1', ''],
+                             {'DEVICE_URI': URI_IPP, 'PRINTER': 'rh'}, espaco_minimo=10**18)
+        self.assertEqual(self.novos(), [])
+        self.assertIn('WARNING: captura pulada: pouco espaço', err)
+        self.assertEqual(len(self.chamadas), 1)
+
+    def test_link_falha_cai_para_copia(self):
+        self.spool_doc(42, 1, b'abc')
+        with mock.patch.object(captura.os, 'link', side_effect=OSError('xdev')):
+            self.rodar([URI_IPP, '42', 'u', 't', '1', ''],
+                       {'DEVICE_URI': URI_IPP, 'PRINTER': 'rh'})
+        pasta = os.path.join(self.captura, 'novos', self.novos()[0])
+        with open(os.path.join(pasta, 'doc-001'), 'rb') as f:
+            self.assertEqual(f.read(), b'abc')
+
+    def test_uri_malformada(self):
+        uri = 'captura:ipp://[x'
+        rc, err = self.rodar([uri, '42', 'u', 't', '1', ''], {'DEVICE_URI': uri})
+        self.assertEqual(rc, 1)
+        self.assertIn('ERROR:', err)
+        self.assertEqual(self.chamadas, [])
+
+    def test_executar_falha(self):
+        def falha(caminho, args, env):
+            raise FileNotFoundError('sem backend')
+        self.executar = falha
+        self.spool_doc(42, 1, b'x')
+        rc, err = self.rodar([URI_IPP, '42', 'u', 't', '1', ''],
+                             {'DEVICE_URI': URI_IPP, 'PRINTER': 'rh'})
+        self.assertEqual(rc, 1)
+        self.assertIn('ERROR: captura: não foi possível executar', err)
 
     def test_nome_e_usuario_utf8(self):
         self.spool_doc(42, 1, b'x')
