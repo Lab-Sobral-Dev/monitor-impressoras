@@ -1,0 +1,130 @@
+# Visualização de impressões — design
+
+Data: 07/12/2026 · Branch: `melhorias`
+
+## Por quê
+
+A TI precisa ver **o conteúdo** do que cada pessoa imprime, e não só quem imprimiu e quantas páginas (isso a aba "Auditoria de Impressão" dos Relatórios já mostra). A visualização fica no Tinta Branca, separada por setor e por pessoa, com cada impressão aberta como PDF ou, quando não der, como JPG.
+
+## Metas
+
+- Cada trabalho impresso nas impressoras de rede fica guardado e pode ser aberto no Tinta Branca como PDF, ou como imagem JPG por página quando o PDF não for possível.
+- Uma aba nova, **"Visualização de impressões"**, lista os setores. Dentro de cada setor aparecem as pessoas e, para cada pessoa, as impressões com data/hora, documento, páginas e o arquivo.
+- Para quem imprime, nada muda no dia a dia: a impressora continua com o mesmo nome no PC.
+
+## Fora do escopo
+
+- Impressoras USB. Elas não passam pela rede.
+- Bloquear ou cobrar impressões (cotas). A ferramenta só registra o que foi impresso.
+- Cadastro de pessoas por setor. O setor é o da impressora (ver Decisões).
+- Impressões feitas antes desta mudança, porque elas não foram guardadas.
+
+## O que tornaria isto um fracasso
+
+- As pessoas deixarem de conseguir imprimir, ou terem que procurar uma impressora com outro nome.
+- O conteúdo das impressões ficar visível para quem não é da TI.
+- O disco do servidor lotar com os arquivos.
+
+## Restrições
+
+- **Hoje quase tudo vai direto ao IP da impressora.** No PC da TI, só a fila `PIXMA130` passa pelo PRINTSRV. Para capturar o conteúdo, todas as impressoras precisam passar por ele.
+- **Os drivers dos fabricantes não servem.** O UFR II da Canon e o driver da Epson geram formatos fechados, que não dá para converter. Por isso, os PCs vão usar o **Microsoft IPP Class Driver**, que envia PDF ou PWG-raster.
+- Os PCs estão no domínio, então a troca pode ser distribuída por **GPO**.
+- O PRINTSRV (CUPS, 192.86.221.216) já tem um serviço HTTP na porta 8631, com chave `X-API-Key`. Ele entrega o `page_log` e o `job_pages` ao Tinta Branca a cada 5 minutos (`coletarImpressoes` em `backend/server.js`). Esse serviço vem do projeto `nexus-labsobral`, que **não está neste repositório**, e o acesso SSH ao .216 **ainda não foi obtido**.
+- O Tinta Branca roda em Docker, com o volume `db_data` montado em `/data`.
+- Entra no Tinta Branca só quem passou pela permissão `ti.monitoramento.read` do Gestão. Quem entra sem cadastro prévio vira **admin**.
+
+## Abordagens consideradas
+
+| | Como | Prós | Contras |
+|---|---|---|---|
+| **A (escolhida)** | Todas as filas dos PCs passam pelo PRINTSRV, com driver IPP genérico. O CUPS guarda uma cópia e a converte em PDF/JPG. | Funciona em todas as marcas. Reaproveita o PRINTSRV e a integração que já existe. A configuração fica num lugar só. | Se o PRINTSRV cair, ninguém imprime. Os usuários perdem as telas próprias dos fabricantes. |
+| B | Um agente em cada PC lê o arquivo de spool do Windows e o envia. | A impressão não muda. | É preciso manter um agente em todos os PCs. Com muitos drivers, o spool já sai na linguagem da impressora, e aí não dá para converter. |
+| C | Servidor de impressão Windows. | Ferramenta conhecida. | Tem os mesmos problemas de formato do B e exige um servidor novo. |
+
+O usuário escolheu o **A** e aceitou trocar para o driver genérico **em todas** as impressoras.
+
+## Decisões
+
+**Do usuário:**
+- Abordagem A, via PRINTSRV.
+- Driver genérico (Microsoft IPP Class Driver) em todas as impressoras.
+- **O nome da impressora no PC não muda.** A GPO troca só a porta e o driver da impressora que já existe.
+- PDF quando possível, JPG quando não.
+- Separar por setor e, dentro do setor, por pessoa.
+
+**Do Claude** (o usuário pode corrigir):
+- **Setor = setor da impressora usada.** É a coluna `localizacao` de `impressoras`. A ligação entre a fila e a impressora é feita pelo **IP de destino da fila**: o PRINTSRV informa o IP, tirado do `device-uri`, em cada trabalho, e o Tinta Branca procura `impressoras.ip`. Assim, quando uma fila muda de nome, a ligação não quebra. Não há cadastro de pessoas por setor. A "pessoa" é o login do Windows que chega no CUPS como `requesting-user-name`. Ainda é preciso confirmar no servidor se ele chega sem o domínio; se vier `DOMINIO\usuario`, o Tinta Branca remove o domínio.
+- **Retenção de 90 dias.** Uma limpeza diária apaga os arquivos e os registros mais antigos.
+- **Permissão própria `ver_impressoes`.** Ela **não** entra junto com o perfil admin: precisa ser marcada de propósito em Usuários, porque quem entra pelo SSO vira admin automaticamente.
+- **Os arquivos ficam no Tinta Branca.** O Tinta Branca baixa cada arquivo do PRINTSRV e o guarda em `/data/impressoes/AAAA/MM/<id>.pdf` (ou `<id>-pN.jpg`). Depois que o Tinta Branca confirma a cópia, o PRINTSRV pode apagar a dele.
+
+## Como funciona
+
+### 1. PRINTSRV (.216): captura e conversão
+
+- Uma fila CUPS por impressora, com o mesmo nome que os PCs usam. Cada fila é **IPP Everywhere/driverless** (`lpadmin -m everywhere`) apontando para o IP da impressora.
+- O CUPS guarda o arquivo do trabalho (`PreserveJobFiles`), ou um filtro/backend copia o conteúdo na entrada. O formato que chega do driver IPP do Windows é PDF ou PWG-raster.
+- Conversão:
+  - **PDF:** guardado como está.
+  - **PWG-raster/URF:** convertido para PDF (cups-filters `rastertopdf`/ghostscript). Se falhar, vira JPG, uma imagem por página.
+  - Se nada funcionar, o registro fica sem arquivo e o Tinta Branca mostra "conteúdo indisponível".
+- O serviço da porta 8631 ganha duas rotas:
+  - `GET /api/conteudos?since_id=N`: lista os trabalhos novos com `job_id`, fila, IP de destino, usuário, host, documento, páginas, data/hora, tipo (`pdf`/`jpg`) e quantidade de arquivos.
+  - `GET /api/conteudos/<job_id>/<n>`: devolve o arquivo.
+  - `DELETE /api/conteudos/<job_id>`: o Tinta Branca chama depois de guardar a cópia.
+- **Cada impressão é guardada uma vez só.** A cópia acontece antes de o CUPS repassar o trabalho à impressora. Ela não pode atrasar nem impedir a impressão: se a cópia falhar, a impressão sai mesmo assim e o erro vai para o log.
+
+### 2. Tinta Branca
+
+- **Coleta:** junto com `coletarImpressoes`, a cada 5 minutos. Ela busca os conteúdos novos, baixa os arquivos para `/data/impressoes/...`, grava na tabela nova `impressoes_conteudo` e confirma com `DELETE`.
+  - Colunas: `id`, `job_id`, `fila`, `ip_destino`, `usuario`, `hostname_origem`, `documento`, `paginas`, `tipo`, `arquivos` (JSON com os caminhos) e `impresso_em`.
+  - Unicidade: `(fila, job_id, impresso_em)`. O CUPS reinicia a contagem de `job_id` quando é reinstalado.
+- **API** (todas exigem a permissão `ver_impressoes`):
+  - `GET /api/impressoes/setores?dias=7|30|90`: lista setor → pessoas → total de impressões.
+  - `GET /api/impressoes?setor=&usuario=&dias=&busca=`: lista as impressões.
+  - `GET /api/impressoes/<id>/arquivo/<n>`: entrega o PDF/JPG com `Content-Disposition: inline`. O caminho é montado pelo servidor, nunca a partir do que vem na requisição.
+- **Limpeza diária:** apaga os arquivos e as linhas com mais de 90 dias.
+- **Tela** `impressoes.html`, no padrão lista-detalhe (`lista-detalhe.css`) das Impressoras e das Notificações:
+
+```
+Visualização de impressões        [últimos 7 dias ▾] [buscar pessoa/documento]
+┌ Setores ─────────┐┌ RH › maria.silva ──────────────────────────────────┐
+│ RH           32  ││ 07/12 09:14  Contrato_admissao.docx  3 pág  [PDF]  │
+│  · maria.silva 18││ 07/12 08:50  Escala dezembro.xlsx    1 pág  [PDF]  │
+│  · joao.souza  14││ 06/12 16:02  (sem nome)              2 pág  [JPG]  │
+│ Financeiro   21  │├─────────────────────────────────────────────────────┤
+│  · ...           ││  [ PDF no visualizador do navegador / JPG com ◀ ▶ ] │
+└──────────────────┘└─────────────────────────────────────────────────────┘
+```
+
+  - A aba entra no menu do topo, só para quem tem `ver_impressoes`.
+  - As filas que não estão ligadas a nenhuma impressora cadastrada aparecem no grupo "Sem setor".
+
+### 3. PCs (GPO)
+
+- Para cada impressora de rede existente no PC: criar a porta IPP `http://192.86.221.216:631/printers/<fila>`, trocar o driver para Microsoft IPP Class Driver e associar a porta. **O nome fica o mesmo.**
+- Tudo isso vai num script PowerShell por GPO (Preferências ou script de logon/inicialização), mais um mapa nome-da-impressora → fila.
+- **Volta atrás:** o script guarda a porta e o driver antigos, e um segundo script restaura.
+- **Implantação em ondas:** primeiro o PC da TI, depois um setor piloto, depois todos.
+
+## LGPD
+
+Guardar o conteúdo do que é impresso é tratamento de dados pessoais. Antes de ligar para todos, a direção ou o RH devem aprovar, e os funcionários devem ser avisados. Isso não bloqueia o desenvolvimento, mas bloqueia a ida para todos.
+
+## Pendências
+
+- **Acesso SSH ao .216**, ou o repositório `nexus-labsobral`. Sem isso, a parte 1 não começa. As senhas testadas até agora foram recusadas.
+- Confirmar no servidor o formato real que chega do driver IPP do Windows (PDF ou PWG) e se o `cups-filters` está instalado.
+
+## Fica a critério de quem constrói
+
+- Como copiar o trabalho no CUPS (`PreserveJobFiles` + leitura do spool, ou backend/filtro "tee"), conforme o que existir no .216.
+- A qualidade/DPI do JPG.
+- A paginação da lista.
+
+## Ordem de construção
+
+1. **Tinta Branca** (dá para fazer já): tabela, permissão, coleta (com um PRINTSRV falso nos testes), API, limpeza e tela, testados com PDFs/JPGs de exemplo.
+2. **PRINTSRV**, quando houver acesso: filas driverless, captura, conversão e rotas.
+3. **GPO**: o script, o teste no PC da TI, o piloto e depois todos.
