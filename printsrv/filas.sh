@@ -18,6 +18,13 @@ executar() {
   ERRO="$("$@" 2>&1)"
 }
 
+# Remove espaços no início e no fim.
+aparar() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  printf '%s' "${v%"${v##*[![:space:]]}"}"
+}
+
 if [ ! -r "$CONF" ]; then
   echo "FALHOU: nÃ£o consegui ler $CONF"
   echo "OK 0 / FALHOU 1"
@@ -27,12 +34,21 @@ fi
 executar cupsctl --remote-any --share-printers 'ServerAlias=*' ||
   echo "AVISO: cupsctl falhou: $ERRO"
 
+# O cupsctl reinicia o cupsd: espera voltar antes do primeiro lpadmin.
+if [ "$DRY" != "1" ]; then
+  for _ in $(seq 1 15); do
+    lpstat -r >/dev/null 2>&1 && break
+    sleep "${FILAS_ESPERA:-1}"
+  done
+fi
+
 while IFS= read -r linha || [ -n "$linha" ]; do
   linha="${linha%$'\r'}"
   case "$linha" in ''|\#*|[[:space:]]*\#*) continue ;; esac
   [ -z "${linha//[[:space:]]/}" ] && continue
 
   IFS=';' read -r fila uri modelo extra <<< "$linha"
+  fila="$(aparar "$fila")"; uri="$(aparar "$uri")"; modelo="$(aparar "$modelo")"
   if [ -z "${fila:-}" ] || [ -z "${uri:-}" ] || [ -z "${modelo:-}" ] || [ -n "${extra:-}" ]; then
     echo "FALHOU ${fila:-?}: linha invÃ¡lida (esperado fila;uri;modelo): $linha"
     falhou=$((falhou + 1))

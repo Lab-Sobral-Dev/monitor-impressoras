@@ -10,7 +10,7 @@ LOG="$TMP/chamadas.log"
 : > "$LOG"
 
 # Falsos: registram a chamada; lpadmin falha para URI com 192.0.2.1
-for cmd in cupsctl cupsenable cupsaccept; do
+for cmd in cupsctl cupsenable cupsaccept lpstat; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$cmd" "$LOG" > "$TMP/bin/$cmd"
 done
 cat > "$TMP/bin/lpadmin" <<EOS
@@ -25,8 +25,8 @@ cat > "$TMP/filas.conf" <<'EOS'
 # comentario
 
 rh;ipp://192.86.221.13/ipp/print;everywhere
-contabilidade;socket://192.86.221.20:9100;drv:///sample.drv/generic.ppd
 morta;ipp://192.0.2.1/ipp/print;everywhere
+contabilidade;socket://192.86.221.20:9100;drv:///sample.drv/generic.ppd
 EOS
 
 FALHAS=0
@@ -38,7 +38,7 @@ confere() { # descricao esperado atual
   fi
 }
 
-SAIDA="$(PATH="$TMP/bin:$PATH" bash "$FILAS_SH" "$TMP/filas.conf" 2>"$TMP/err")"
+SAIDA="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/filas.conf" 2>"$TMP/err")"
 CODIGO=$?
 
 confere "cupsctl primeiro" "cupsctl --remote-any --share-printers ServerAlias=*" "$(head -n1 "$LOG")"
@@ -59,6 +59,30 @@ confere "codigo de saida 1 com falha" "1" "$CODIGO"
 printf 'ruim;so-dois-campos\nrh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ruim.conf"
 SAIDA2="$(PATH="$TMP/bin:$PATH" bash "$FILAS_SH" "$TMP/ruim.conf" 2>/dev/null)"
 confere "linha invalida conta como falha" "OK 1 / FALHOU 1" "$(printf '%s\n' "$SAIDA2" | tail -n1)"
+
+printf 'rh;ipp://192.86.221.13/ipp/print;everywhere
+' > "$TMP/ok.conf"
+# Espacos ao redor dos campos e comentario com indentacao
+printf '   # comentario indentado
+  rh ; ipp://192.86.221.13/ipp/print ; everywhere   
+' > "$TMP/esp.conf"
+: > "$LOG"
+SAIDA4="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/esp.conf" 2>/dev/null)"
+confere "campos com espacos sao aparados" "OK 1 / FALHOU 0" "$(printf '%s
+' "$SAIDA4" | tail -n1)"
+confere "fila aparada chamada como rh" "1" "$(grep -c -- '^lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o' "$LOG")"
+
+# Espera o cupsd voltar: lpstat falha 2 vezes e depois responde
+cat > "$TMP/bin/lpstat" <<EOS
+#!/usr/bin/env bash
+n=\$(cat "$TMP/n" 2>/dev/null || echo 0); echo \$((n+1)) > "$TMP/n"
+echo "lpstat \$*" >> "$LOG"
+[ "\$n" -ge 2 ]
+EOS
+chmod +x "$TMP/bin/lpstat"
+: > "$LOG"
+PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/ok.conf" >/dev/null 2>&1
+confere "espera o cupsd (lpstat 3x antes do lpadmin)" "3" "$(sed -n '/^lpadmin/q;p' "$LOG" | grep -c '^lpstat')"
 
 # Sem falhas: codigo 0
 printf 'rh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ok.conf"
