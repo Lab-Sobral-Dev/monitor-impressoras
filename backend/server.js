@@ -8,6 +8,7 @@ const rateLimit    = require('express-rate-limit');
 const crypto       = require('crypto');
 const fs           = require('fs');
 const path         = require('path');
+const { coletarConteudos, registrarAlcance } = require('./lib/impressoes-conteudo');
 
 const {
     obterDadosSNMP, obterContadorPaginas, descobrirImpressora, verificarPresencaNaRede,
@@ -337,6 +338,8 @@ const db = new sqlite3.Database(DB_PATH);
 // Ausente = coleta desativada, nunca falha silenciosamente com erro de rede.
 const PAGELOG_API_URL   = process.env.PAGELOG_API_URL;
 const PAGELOG_API_TOKEN = process.env.PAGELOG_API_TOKEN;
+// Conteúdo das impressões baixado do PRINTSRV (ao lado do banco por padrão)
+const IMPRESSOES_DIR = process.env.IMPRESSOES_DIR || path.join(path.dirname(path.resolve(DB_PATH)), 'impressoes');
 
 const dbReady = new Promise(resolve => {
     db.serialize(() => {
@@ -440,6 +443,29 @@ const dbReady = new Promise(resolve => {
         )`);
         db.run(`ALTER TABLE impressoes_cursor ADD COLUMN last_line_jobpages INTEGER NOT NULL DEFAULT 0`, () => {});
         db.run(`INSERT OR IGNORE INTO impressoes_cursor (id, last_line, last_line_jobpages) VALUES (1, 0, 0)`);
+        // Conteúdo das impressões (PDF/JPG) baixado do PRINTSRV; arquivos = JSON de caminhos relativos a IMPRESSOES_DIR
+        db.run(`CREATE TABLE IF NOT EXISTS impressoes_conteudo (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            origem_id TEXT,
+            job_id INTEGER,
+            fila TEXT,
+            ip_destino TEXT,
+            usuario TEXT,
+            hostname_origem TEXT,
+            documento TEXT,
+            paginas INTEGER,
+            tipo TEXT,
+            arquivos TEXT,
+            impresso_em TEXT,
+            UNIQUE(fila, job_id, impresso_em)
+        )`);
+        db.run(`CREATE INDEX IF NOT EXISTS idx_impressoes_conteudo_impresso_em ON impressoes_conteudo (impresso_em)`);
+        // Períodos em que o PRINTSRV esteve inalcançável (fim nulo = queda em andamento)
+        db.run(`CREATE TABLE IF NOT EXISTS printsrv_quedas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inicio TEXT NOT NULL,
+            fim TEXT
+        )`);
         db.run(`CREATE TABLE IF NOT EXISTS notificacoes_lidas (
             usuario TEXT NOT NULL,
             evento_id TEXT NOT NULL,
@@ -586,6 +612,21 @@ function consultarTodos(sql, params = []) {
 
 function executar(sql, params = []) {
     return new Promise((resolve, reject) => db.run(sql, params, function (err) { err ? reject(err) : resolve(this); }));
+}
+
+// Coleta o conteúdo das impressões e registra quedas do PRINTSRV; nunca lança.
+let coletandoConteudos = false;
+async function coletarConteudosEAlcance() {
+    if (!PAGELOG_API_URL || !PAGELOG_API_TOKEN || coletandoConteudos) return;
+    coletandoConteudos = true;
+    try {
+        const r = await coletarConteudos({ executar, consultarTodos, baseUrl: PAGELOG_API_URL, token: PAGELOG_API_TOKEN, dir: IMPRESSOES_DIR });
+        await registrarAlcance({ executar, consultarTodos, alcancavel: r.alcancavel, agora: new Date() });
+    } catch (err) {
+        console.error('Coleta de conteúdo das impressões:', err.message);
+    } finally {
+        coletandoConteudos = false;
+    }
 }
 
 // ── Limpeza do histórico antigo ───────────────────────────────────────────────
@@ -1599,6 +1640,8 @@ if (require.main === module) {
         if (PAGELOG_API_URL && PAGELOG_API_TOKEN) {
             coletarImpressoes();
             setInterval(coletarImpressoes, 5 * 60 * 1000).unref();
+            coletarConteudosEAlcance();
+            setInterval(coletarConteudosEAlcance, 5 * 60 * 1000).unref();
         }
     });
 
