@@ -59,7 +59,7 @@ Para parar o contêiner de propósito, rode antes `sudo systemctl stop printsrv-
    ```
 3. Depois do build, rodar os testes no contêiner (a partir de `~/printserver`; o Ubuntu 24.04 traz Pillow 10.2):
    ```
-   sudo docker cp tests printserver:/tmp/t && sudo docker exec printserver python3 -m unittest discover -s /tmp/t
+   tar c --exclude=.env --exclude=tests/test_zabbix_alertas.py . | sudo docker exec -i printserver sh -c "rm -rf /tmp/p && mkdir /tmp/p && tar x -C /tmp/p" && sudo docker exec -w /tmp/p printserver python3 -m unittest discover -s tests
    ```
 4. Conferir os backends (`captura` deve ser 0700 root e o `ipps` deve existir):
    ```
