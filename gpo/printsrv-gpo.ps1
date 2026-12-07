@@ -85,45 +85,9 @@ function Save-Backup {
     Move-Item -LiteralPath $tmp -Destination $BackupArq -Force
 }
 
-function Get-CaminhoWindowsUsuario {
-    param([string]$Sid)
-    return "Registry::HKEY_USERS\$Sid\Software\Microsoft\Windows NT\CurrentVersion\Windows"
-}
-
-function Get-SidsComPadrao {
-    # SIDs de usuario cuja impressora padrao e $Nome.
-    param([string]$Nome)
-    $achados = @()
-    foreach ($k in Get-ChildItem -Path 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue) {
-        $sid = $k.PSChildName
-        if ($sid -notmatch '^S-1-5-21-[\d-]+$') { continue }
-        try {
-            $dev = (Get-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -ErrorAction Stop).Device
-            if (Test-DeviceEhImpressora -Valor $dev -Nome $Nome) { $achados += $sid }
-        } catch { }
-    }
-    return $achados
-}
-
-function Set-PadraoDosSids {
-    param([string[]]$Sids, [string]$Nome)
-    foreach ($sid in $Sids) {
-        try {
-            Set-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -Value "$Nome,winspool,Ne00:"
-            Write-Log "padrao restaurada para $Nome em $sid"
-        } catch { Write-Log "falha ao restaurar padrao de $Nome em ${sid}: $_" }
-    }
-}
-
 function Read-BackupOuSai {
     try { return @(Read-Backup) }
     catch { Write-Evento 290 "backup.json ilegivel em ${BackupArq}: $_" 'Error'; exit 1 }
-}
-
-function Get-QtdTrabalhos {
-    param([string]$Nome)
-    # -1 = fila ilegivel: quem chama trata como ocupada (nao mexe).
-    try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
 # --- leitura das impressoras e decisao ---------------------------------------------------------
@@ -194,11 +158,11 @@ if ($Modo -eq 'Trocar') {
             $sids = @(Get-SidsComPadrao $nome)
             $res = Invoke-RecriarImpressora -Nome $nome -Url $dec.UrlPrintsrv -DriverAntigo $p.DriverName -PortaAntiga $p.PortName -IpAntigo $dec.Ip
             if ($res -eq 'ok') {
-                Set-PadraoDosSids -Sids $sids -Nome $nome
+                Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'trocado'
                 Write-Evento 200 "$nome trocada para $($dec.UrlPrintsrv) (era $($p.DriverName) em $($p.PortName))."
             } elseif ($res -eq 'revertido') {
-                Set-PadraoDosSids -Sids $sids -Nome $nome
+                Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'falha'
                 Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; a impressora foi recriada com o driver e a porta antigos ($($p.DriverName) em $($p.PortName))." 'Error'
             } else {
@@ -253,11 +217,11 @@ foreach ($b in $backup) {
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.Printer.PortName
         if ($res -eq 'ok') {
-            Set-PadraoDosSids -Sids $sids -Nome $nome
+            Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'desfeito'
             Write-Evento 300 "$nome voltou para $($b.Driver) em $($b.Porta)."
         } elseif ($res -eq 'revertido') {
-            Set-PadraoDosSids -Sids $sids -Nome $nome
+            Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'falha'
             Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.Printer.PortName))." 'Error'
         } else {

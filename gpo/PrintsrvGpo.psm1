@@ -240,4 +240,113 @@ function Test-BackupDesfazivel {
     return ''
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-DesfazerImpressora, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE
+function Get-PassoContingencia {
+    # Maquina de estados da contingencia. Nao altera o $Estado recebido.
+    # normal: 2 falhas seguidas -> 'ir-direto' (modo contingencia). contingencia: 2 sucessos seguidos -> 'voltar' (modo normal).
+    param([Parameter(Mandatory)][hashtable]$Estado, [Parameter(Mandatory)][bool]$Respondeu)
+    $e = $Estado.Clone()
+    $acao = 'nada'
+    if ($e.Modo -eq 'contingencia') {
+        if ($Respondeu) {
+            $e.Sucessos = [int]$e.Sucessos + 1
+            if ($e.Sucessos -ge 2) { $e.Modo = 'normal'; $e.Falhas = 0; $e.Sucessos = 0; $acao = 'voltar' }
+        } else { $e.Sucessos = 0 }
+    } else {
+        if ($Respondeu) { $e.Falhas = 0 }
+        else {
+            $e.Falhas = [int]$e.Falhas + 1
+            if ($e.Falhas -ge 2) { $e.Modo = 'contingencia'; $e.Falhas = 0; $e.Sucessos = 0; $acao = 'ir-direto' }
+        }
+    }
+    return @{ Estado = $e; Acao = $acao }
+}
+
+function Read-EstadoContingencia {
+    # Le estado.json. Ausente, ilegivel ou invalido: comeca 'normal' (falha segura: nao troca nada no primeiro passo).
+    # Quando o arquivo existe mas nao serve, o motivo vai em $e.Aviso.
+    param([Parameter(Mandatory)][string]$Caminho)
+    $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @() }
+    if (-not (Test-Path -LiteralPath $Caminho)) { return $e }
+    try {
+        $j = Get-Content -LiteralPath $Caminho -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($j.Modo -ne 'normal' -and $j.Modo -ne 'contingencia') { throw "modo invalido: $($j.Modo)" }
+        $e.Modo = [string]$j.Modo
+        $e.Falhas = [int]$j.Falhas
+        $e.Sucessos = [int]$j.Sucessos
+        $e.Pendentes = @($j.Pendentes | Where-Object { $_ })
+    } catch {
+        $e = @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @(); Aviso = "estado.json ilegivel ($_); comecando em normal" }
+    }
+    return $e
+}
+
+function Save-EstadoContingencia {
+    # Grava estado.json de forma atomica (temporario + Move-Item -Force).
+    param([Parameter(Mandatory)][string]$Caminho, [Parameter(Mandatory)][hashtable]$Estado)
+    $o = [ordered]@{ Modo = $Estado.Modo; Falhas = [int]$Estado.Falhas; Sucessos = [int]$Estado.Sucessos; Pendentes = @($Estado.Pendentes) }
+    $json = ConvertTo-Json -InputObject $o -Depth 3
+    $tmp = "$Caminho.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $Caminho -Force
+}
+
+function Test-PortaTcp {
+    # $true se conecta em $Servidor:$Porta dentro de $TimeoutMs. Nunca trava alem do timeout.
+    param([Parameter(Mandatory)][string]$Servidor, [Parameter(Mandatory)][int]$Porta, [int]$TimeoutMs = 3000)
+    $c = New-Object System.Net.Sockets.TcpClient
+    try {
+        $t = $c.ConnectAsync($Servidor, $Porta)
+        if (-not $t.Wait($TimeoutMs)) { return $false }
+        return $c.Connected
+    } catch { return $false }
+    finally { $c.Dispose() }
+}
+
+function Write-LogRotativo {
+    # Linha no log; acima de 1 MB o log vira log.old.txt na mesma pasta. Nunca lanca erro.
+    param([Parameter(Mandatory)][string]$Arquivo, [string]$Rotulo, [string]$Msg)
+    try {
+        if ((Test-Path -LiteralPath $Arquivo) -and (Get-Item -LiteralPath $Arquivo).Length -gt 1MB) {
+            Move-Item -LiteralPath $Arquivo -Destination (Join-Path (Split-Path -Parent $Arquivo) 'log.old.txt') -Force
+        }
+        Add-Content -LiteralPath $Arquivo -Value ("{0} [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Rotulo, $Msg)
+    } catch { }
+}
+
+function Get-CaminhoWindowsUsuario {
+    param([string]$Sid)
+    return "Registry::HKEY_USERS\$Sid\Software\Microsoft\Windows NT\CurrentVersion\Windows"
+}
+
+function Get-SidsComPadrao {
+    # SIDs de usuario cuja impressora padrao e $Nome.
+    param([string]$Nome)
+    $achados = @()
+    foreach ($k in Get-ChildItem -Path 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue) {
+        $sid = $k.PSChildName
+        if ($sid -notmatch '^S-1-5-21-[\d-]+$') { continue }
+        try {
+            $dev = (Get-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -ErrorAction Stop).Device
+            if (Test-DeviceEhImpressora -Valor $dev -Nome $Nome) { $achados += $sid }
+        } catch { }
+    }
+    return $achados
+}
+
+function Set-PadraoDosSids {
+    param([string[]]$Sids, [string]$Nome, [scriptblock]$Log = { param($m) })
+    foreach ($sid in $Sids) {
+        try {
+            Set-ItemProperty -Path (Get-CaminhoWindowsUsuario $sid) -Name Device -Value "$Nome,winspool,Ne00:"
+            & $Log "padrao restaurada para $Nome em $sid"
+        } catch { & $Log "falha ao restaurar padrao de $Nome em ${sid}: $_" }
+    }
+}
+
+function Get-QtdTrabalhos {
+    param([string]$Nome)
+    # -1 = fila ilegivel: quem chama trata como ocupada (nao mexe).
+    try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
+}
+
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv -Variable PRINTSRV_BASE

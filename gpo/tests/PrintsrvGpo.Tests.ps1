@@ -246,3 +246,107 @@ Describe 'Test-RestamNoPrintsrv' {
     It 'e false quando nenhuma esta' { Test-RestamNoPrintsrv -Acoes 'ignorar', 'trocar' | Should Be $false }
     It 'e false para lista vazia' { Test-RestamNoPrintsrv -Acoes @() | Should Be $false }
 }
+
+Describe 'Get-PassoContingencia' {
+    function Novo($modo, $f, $s) { @{ Modo = $modo; Falhas = $f; Sucessos = $s } }
+    It 'em normal, uma falha nao faz nada e conta 1' {
+        $r = Get-PassoContingencia -Estado (Novo 'normal' 0 0) -Respondeu $false
+        $r.Acao | Should Be 'nada'
+        $r.Estado.Falhas | Should Be 1
+        $r.Estado.Modo | Should Be 'normal'
+    }
+    It 'em normal, duas falhas seguidas vao direto' {
+        $r = Get-PassoContingencia -Estado (Novo 'normal' 1 0) -Respondeu $false
+        $r.Acao | Should Be 'ir-direto'
+        $r.Estado.Modo | Should Be 'contingencia'
+    }
+    It 'falha, sucesso, falha: o sucesso zera as falhas' {
+        $e = Novo 'normal' 0 0
+        $r = Get-PassoContingencia -Estado $e -Respondeu $false
+        $r = Get-PassoContingencia -Estado $r.Estado -Respondeu $true
+        $r.Estado.Falhas | Should Be 0
+        $r = Get-PassoContingencia -Estado $r.Estado -Respondeu $false
+        $r.Acao | Should Be 'nada'
+        $r.Estado.Modo | Should Be 'normal'
+    }
+    It 'em contingencia, dois sucessos voltam' {
+        $r = Get-PassoContingencia -Estado (Novo 'contingencia' 0 0) -Respondeu $true
+        $r.Acao | Should Be 'nada'
+        $r = Get-PassoContingencia -Estado $r.Estado -Respondeu $true
+        $r.Acao | Should Be 'voltar'
+        $r.Estado.Modo | Should Be 'normal'
+    }
+    It 'em contingencia, uma falha nao faz nada e zera os sucessos' {
+        $r = Get-PassoContingencia -Estado (Novo 'contingencia' 0 1) -Respondeu $false
+        $r.Acao | Should Be 'nada'
+        $r.Estado.Sucessos | Should Be 0
+        $r.Estado.Modo | Should Be 'contingencia'
+    }
+    It 'nao altera o estado recebido' {
+        $e = Novo 'normal' 0 0
+        $null = Get-PassoContingencia -Estado $e -Respondeu $false
+        $e.Falhas | Should Be 0
+    }
+}
+
+Describe 'Read-EstadoContingencia / Save-EstadoContingencia' {
+    $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $arq = Join-Path $dir 'estado.json'
+    It 'arquivo ausente: comeca normal' {
+        $e = Read-EstadoContingencia -Caminho $arq
+        $e.Modo | Should Be 'normal'; $e.Falhas | Should Be 0; $e.Sucessos | Should Be 0
+        @($e.Pendentes).Count | Should Be 0
+    }
+    It 'grava e le de volta, sem deixar temporario' {
+        Save-EstadoContingencia -Caminho $arq -Estado @{ Modo = 'contingencia'; Falhas = 2; Sucessos = 1; Pendentes = @('A', 'B') }
+        (Test-Path "$arq.tmp") | Should Be $false
+        $e = Read-EstadoContingencia -Caminho $arq
+        $e.Modo | Should Be 'contingencia'; $e.Falhas | Should Be 2; $e.Sucessos | Should Be 1
+        @($e.Pendentes).Count | Should Be 2
+    }
+    It 'um unico pendente continua lista' {
+        Save-EstadoContingencia -Caminho $arq -Estado @{ Modo = 'normal'; Falhas = 0; Sucessos = 0; Pendentes = @('A') }
+        @((Read-EstadoContingencia -Caminho $arq).Pendentes).Count | Should Be 1
+    }
+    It 'arquivo corrompido: comeca normal (falha segura)' {
+        [System.IO.File]::WriteAllText($arq, '{ isto nao e json')
+        $e = Read-EstadoContingencia -Caminho $arq
+        $e.Modo | Should Be 'normal'
+        $e.Falhas | Should Be 0
+    }
+    It 'modo desconhecido: comeca normal' {
+        [System.IO.File]::WriteAllText($arq, '{"Modo":"xyz","Falhas":5}')
+        (Read-EstadoContingencia -Caminho $arq).Modo | Should Be 'normal'
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
+
+Describe 'Test-PortaTcp' {
+    It 'devolve false para destino que nao responde, sem travar' {
+        $t = Get-Date
+        Test-PortaTcp -Servidor '127.0.0.1' -Porta 1 -TimeoutMs 1000 | Should Be $false
+        ((Get-Date) - $t).TotalSeconds -lt 5 | Should Be $true
+    }
+    It 'devolve true para porta aberta' {
+        $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+        $l.Start()
+        try { Test-PortaTcp -Servidor '127.0.0.1' -Porta ($l.LocalEndpoint.Port) -TimeoutMs 3000 | Should Be $true }
+        finally { $l.Stop() }
+    }
+}
+
+Describe 'Write-LogRotativo' {
+    It 'grava e rotaciona acima de 1 MB' {
+        $dir = Join-Path $env:TEMP ('pgpo-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $arq = Join-Path $dir 'log.txt'
+        Write-LogRotativo -Arquivo $arq -Rotulo 'T' -Msg 'ola'
+        (Get-Content -LiteralPath $arq) | Should Match '\[T\] ola'
+        [System.IO.File]::WriteAllText($arq, ('x' * (1MB + 10)))
+        Write-LogRotativo -Arquivo $arq -Rotulo 'T' -Msg 'depois'
+        (Test-Path (Join-Path $dir 'log.old.txt')) | Should Be $true
+        @(Get-Content -LiteralPath $arq).Count | Should Be 1
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}
