@@ -109,10 +109,13 @@ Visualização de impressões        [últimos 7 dias ▾] [buscar pessoa/docume
 
 ### 3. PCs (GPO)
 
-- Para cada impressora de rede existente no PC: criar a porta IPP `http://192.86.221.216:631/printers/<fila>`, trocar o driver para Microsoft IPP Class Driver e associar a porta. **O nome fica o mesmo.**
-- Tudo isso vai num script PowerShell por GPO (Preferências ou script de logon/inicialização), mais um mapa nome-da-impressora → fila.
-- **Volta atrás:** o script guarda a porta e o driver antigos, e um segundo script restaura.
-- **Implantação em ondas:** primeiro o PC da TI, depois um setor piloto, depois todos.
+- **Teste no PC da TI (07/12):** o Windows não deixa trocar só a porta de uma impressora para uma porta IPP (`Set-Printer`, WMI e `printui /Xs` recusam). O que funciona é **apagar e recriar a impressora com o mesmo nome**: `rundll32 printui.dll,PrintUIEntry /if /b "<nome>" /r "http://192.86.221.216:631/printers/<fila>" /m "Microsoft IPP Class Driver" /z /u`. O nome continua o mesmo para o usuário; perdem-se só preferências feitas na impressora (ex.: frente e verso padrão).
+- **Quais impressoras trocar:** o script olha o destino da porta de cada impressora local. Porta TCP/IP com IP (ou nome que resolve para IP) de uma impressora do mapa → troca. Qualquer outra (IP fora do mapa, WSD, porta Canon MFNP, EpsonNet, USB) fica como está e vai para o relatório.
+- **Antes de apagar:** grava backup (nome, driver, porta) em `C:\ProgramData\PrintsrvGpo\backup.json`, anota a impressora padrão de cada usuário com sessão aberta e devolve depois. Impressora com trabalho na fila não é mexida nessa passada.
+- **Modos do script:** `Inventario` (só relata, não muda nada), `Trocar` e `Desfazer` (recria com o driver e a porta do backup).
+- **Entrega:** tarefa agendada por GPO (Preferências), como SYSTEM, na inicialização e a cada hora; sem reiniciar o PC. Os scripts e o mapa ficam em `\labsobralnet.ind\NETLOGON\printsrv\`; o script copia o que precisa para `C:\ProgramData\PrintsrvGpo\`.
+- **Relatório central:** cada PC grava `<computador>.csv` numa pasta compartilhada oculta criada pela TI (Computadores do domínio com permissão de modificar). Sem a pasta, fica só o log local e o log de eventos.
+- **Implantação em ondas:** inventário em todos → troca no PC da TI → setor piloto → todos (filtro de segurança da GPO por grupo de computadores).
 
 ## Continuar imprimindo se o PRINTSRV cair
 
@@ -128,8 +131,9 @@ O usuário pediu (07/12) que uma queda do PRINTSRV não pare a impressão, mesmo
 ### Defesa 2: contingência nos PCs (imprime direto)
 
 - Uma tarefa agendada, criada pela mesma GPO, roda o script `printsrv-contingencia.ps1` a cada 5 min, como SYSTEM.
-  - **Se o PRINTSRV não responder** na porta 631 em 2 checagens seguidas, o script troca a porta de cada impressora gerenciada para o IPP **direto da impressora** (`http://<ip>:631/ipp/print`, ou o caminho IPP de cada modelo). O nome e o driver (IPP Class) ficam iguais.
-  - **Quando o PRINTSRV voltar** e responder 2 vezes seguidas, o script devolve a porta para o PRINTSRV.
+  - **Se o PRINTSRV não responder** na porta 631 em 2 checagens seguidas (cerca de 10 min), o script **recria** cada impressora gerenciada apontando para o IPP **direto da impressora** (`http://<ip>:631/ipp/print`, ou o caminho IPP de cada modelo). O nome e o driver (IPP Class) ficam iguais. Impressora com trabalho na fila espera a próxima passada.
+  - **Quando o PRINTSRV voltar** e responder 2 vezes seguidas, o script recria apontando de novo para o PRINTSRV.
+  - A tarefa é registrada pelo próprio script de troca e removida pelo `Desfazer`.
   - O mapa impressora → IP direto vem do mesmo arquivo de mapa usado pela GPO.
   - O estado (normal ou contingência) fica num arquivo local, e cada troca vai para o log de eventos do Windows.
 - **Antes de ir para todos:** confirmar, em cada modelo, que a impressão IPP direta com o driver IPP Class funciona. As impressoras que não aceitarem ficam sem contingência e são listadas no design final.
