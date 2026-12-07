@@ -1,0 +1,9 @@
+[Unit]
+Description=Roda o vigia do printserver a cada minuto
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
