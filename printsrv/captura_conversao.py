@@ -8,11 +8,13 @@ gravada e liberada antes da próxima. Por isso o PDF é escrito aqui mesmo (_Sai
 com cada página como imagem JPEG (/DCTDecode): o `save_all` do Pillow exige todas as
 páginas na memória, e o `append=True` dele regrava todas as páginas a cada página nova.
 """
+import gzip
 import io
 import os
 import re
 import shutil
 import struct
+import tempfile
 from collections import namedtuple
 
 from PIL import Image
@@ -22,6 +24,7 @@ DPI_ALVO = 150
 LADO_MAXIMO = 20000
 BYTES_MAXIMOS = 160 * 1024 * 1024
 PAGINAS_MAXIMAS = 300
+BYTES_MAXIMOS_GZIP = 500 * 1024 * 1024  # tamanho máximo do documento depois de descomprimir
 TAMANHO_BLOCO = 1024 * 1024
 LINHAS_FAIXA = 256
 QUALIDADE_PDF = 75  # a mesma que o Pillow usa por padrão nas imagens de PDF
@@ -59,6 +62,8 @@ class _FalhaSaida(Exception):
 def detectar_formato(cabecalho):
     if cabecalho.startswith(b'%PDF'):
         return 'pdf'  # PCLm também começa assim
+    if cabecalho.startswith(b'\x1f\x8b'):
+        return 'gzip'
     if cabecalho.startswith(b'RaS2'):
         return 'pwg'
     if cabecalho.startswith(b'\xff\xd8\xff'):
@@ -360,17 +365,44 @@ def _apagar(caminhos):
             pass
 
 
+def _descomprimir(documento, saida):
+    """Descomprime o gzip em `saida` (em streaming). False se passar de BYTES_MAXIMOS_GZIP."""
+    total = 0
+    with gzip.open(documento, 'rb') as origem, open(saida, 'wb') as alvo:
+        while True:
+            bloco = origem.read(TAMANHO_BLOCO)
+            if not bloco:
+                return True
+            total += len(bloco)
+            if total > BYTES_MAXIMOS_GZIP:
+                return False
+            alvo.write(bloco)
+
+
 def converter(documento, destino):
     """Escreve 1.pdf ou 1.jpg, 2.jpg... em `destino` (pasta vazia que já existe).
 
     Em qualquer erro apaga o que escreveu e devolve tipo None. Acima de PAGINAS_MAXIMAS
     páginas também devolve tipo None, mas com o total de páginas em `paginas_contadas`.
+    Documento em gzip é descomprimido para um temporário ao lado de `destino` (sempre removido).
     """
     escritos = []
     paginas_contadas = None
+    temporario = None
     try:
         with open(documento, 'rb') as f:
             formato = detectar_formato(f.read(8))
+        if formato == 'gzip':
+            pasta = os.path.dirname(os.path.abspath(destino))
+            fd, temporario = tempfile.mkstemp(prefix='gunzip-', dir=pasta)
+            os.close(fd)
+            if not _descomprimir(documento, temporario):
+                raise ValueError('gzip descomprimido grande demais')
+            documento = temporario
+            with open(documento, 'rb') as f:
+                formato = detectar_formato(f.read(8))
+            if formato == 'gzip':
+                raise ValueError('gzip dentro de gzip')
         if formato == 'pdf':
             alvo = os.path.join(destino, '1.pdf')
             escritos.append(alvo)
@@ -390,4 +422,7 @@ def converter(documento, destino):
         paginas_contadas = e.total
     except Exception:
         _apagar(escritos)
+    finally:
+        if temporario:
+            _apagar([temporario])
     return {'tipo': None, 'arquivos': 0, 'paginas_contadas': paginas_contadas}

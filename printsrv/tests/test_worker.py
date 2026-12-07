@@ -175,6 +175,19 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.processar(novo, None), 'descartado')
         self.assertEqual(self.processar(antigo, None), 'pronto')
 
+    def test_mesmo_job_id_com_outro_documento_ou_usuario_nao_e_duplicata(self):
+        a = self.criar(ms=MS, job_id=7)
+        self.processar(a, None)
+        b = self.criar(ms=MS + 500, job_id=7)
+        for campo, valor in (('documento', 'outro.pdf'), ('usuario', 'joao')):
+            caminho = os.path.join(self.dir, 'novos', b, 'meta.json')
+            with open(caminho, encoding='utf-8') as f:
+                m = json.load(f)
+            m[campo] = valor
+            with open(caminho, 'w', encoding='utf-8') as f:
+                json.dump(m, f)
+            self.assertFalse(worker._ha_duplicata(self.dir, b, m), campo)
+
     def test_mesmo_job_id_em_outra_fila_nao_e_duplicata(self):
         a = self.criar(ms=MS, job_id=7, fila='RH')
         b = self.criar(ms=MS + 500, job_id=7, fila='TI')
@@ -205,6 +218,38 @@ class WorkerTest(unittest.TestCase):
             os.utime(p, (agora - idade, agora - idade))
         self.assertEqual(worker.limpar(self.dir, agora), 1)
         self.assertEqual(os.listdir(os.path.join(self.dir, 'invalidos')), ['novo'])
+
+    def test_limpar_apaga_prontos_mais_antigos_se_faltar_espaco(self):
+        agora = time.time()
+        for nome in ('1-1', '2-1', '3-1', '4-1'):
+            os.makedirs(os.path.join(self.dir, 'prontos', nome))
+        livre = [worker.ESPACO_MINIMO_PRONTOS - 10]
+
+        def espaco(caminho):
+            return livre[0]
+
+        def apagou(nome):
+            livre[0] += 5  # cada pronto apagado libera 5 bytes; falta 1 apagado para chegar ao mínimo
+            return None
+
+        original = worker.shutil.rmtree
+        def rmtree(caminho, *a, **kw):
+            original(caminho, *a, **kw)
+            apagou(caminho)
+        err = io.StringIO()
+        with mock.patch.object(worker.shutil, 'rmtree', rmtree), contextlib.redirect_stderr(err):
+            self.assertEqual(worker.limpar(self.dir, agora, espaco), 2)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, 'prontos'))), ['3-1', '4-1'])
+        self.assertIn('1-1', err.getvalue())
+        self.assertIn('2-1', err.getvalue())
+
+    def test_limpar_com_espaco_suficiente_nao_apaga_prontos(self):
+        os.makedirs(os.path.join(self.dir, 'prontos', '1-1'))
+        self.assertEqual(worker.limpar(self.dir, time.time(), lambda c: worker.ESPACO_MINIMO_PRONTOS), 0)
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'prontos')), ['1-1'])
+
+    def test_limpar_sem_espaco_e_sem_prontos_termina(self):
+        self.assertEqual(worker.limpar(self.dir, time.time(), lambda c: 0), 0)
 
     def test_falha_ao_criar_o_filho_propaga_e_preserva_novos(self):
         id_ = self.criar()
@@ -264,6 +309,7 @@ class WorkerTest(unittest.TestCase):
 
 class _IppHandler(BaseHTTPRequestHandler):
     def do_POST(self):
+        self.server.cabecalhos = self.headers
         self.server.recebido = (self.path, self.headers.get('Content-Type'),
                                 self.rfile.read(int(self.headers['Content-Length'])))
         if self.server.resposta is None:
@@ -336,7 +382,7 @@ class IppTest(unittest.TestCase):
 
         class Tratador(BaseHTTPRequestHandler):
             def do_POST(self):
-                recebido.append((self.path, self.headers.get('Host')))
+                recebido.append((self.path, self.headers.get('Host'), self.headers.get('Authorization')))
                 self.rfile.read(int(self.headers['Content-Length']))
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(resposta)))
@@ -357,7 +403,17 @@ class IppTest(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         r = captura_ipp.consultar_job(5, '127.0.0.1', 1, socket_path=caminho)  # porta 1: TCP não serve
         self.assertEqual(r, {'estado': 9, 'paginas': None, 'hostname': 'PC-X'})
-        self.assertEqual(recebido, [('/jobs/', 'localhost')])
+        self.assertEqual(recebido, [('/jobs/', 'localhost', 'PeerCred root')])
+
+    def test_cabecalhos_so_levam_peercred_no_socket_unix(self):
+        self.assertEqual(captura_ipp.cabecalhos(True),
+                         {'Content-Type': 'application/ipp', 'Authorization': 'PeerCred root'})
+        self.assertEqual(captura_ipp.cabecalhos(False), {'Content-Type': 'application/ipp'})
+
+    def test_tcp_nao_envia_authorization(self):
+        self.servidor.resposta = self.resposta(0, attr(0x23, 'job-state', struct.pack('>i', 9)))
+        captura_ipp.consultar_job(1, '127.0.0.1', self.porta, socket_path='/nao/existe')
+        self.assertIsNone(self.servidor.cabecalhos.get('Authorization'))
 
     def test_servidor_fora_devolve_none(self):
         self.servidor.shutdown()

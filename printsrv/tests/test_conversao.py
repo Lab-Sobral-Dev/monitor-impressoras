@@ -52,6 +52,7 @@ class ConversaoTest(unittest.TestCase):
         self.assertEqual(conv.detectar_formato(b'%PDF-1.7\n'), 'pdf')
         self.assertEqual(conv.detectar_formato(b'RaS2PwgRaster'), 'pwg')
         self.assertEqual(conv.detectar_formato(b'\xff\xd8\xff\xe0\x00\x10JFIF'), 'jpeg')
+        self.assertEqual(conv.detectar_formato(b'\x1f\x8b\x08\x00'), 'gzip')
         self.assertIsNone(conv.detectar_formato(b'UNIRAST\x00'))
         self.assertIsNone(conv.detectar_formato(b''))
 
@@ -63,6 +64,48 @@ class ConversaoTest(unittest.TestCase):
         self.assertEqual(r, {'tipo': 'pdf', 'arquivos': 1, 'paginas_contadas': 2})
         with open(caminho, 'rb') as a, open(os.path.join(self.destino, '1.pdf'), 'rb') as b:
             self.assertEqual(a.read(), b.read())
+
+    def gz(self, nome, dados):
+        import gzip
+        return self.escrever(nome, gzip.compress(dados))
+
+    def sobras(self):
+        return sorted(n for n in os.listdir(os.path.dirname(self.destino)) if n.startswith('gunzip-'))
+
+    def test_gzip_de_pdf(self):
+        caminho = os.path.join(self._tmp.name, 'doc.pdf')
+        Image.new('RGB', (50, 50), 'white').save(caminho, 'PDF')
+        with open(caminho, 'rb') as f:
+            original = f.read()
+        r = conv.converter(self.gz('doc.gz', original), self.destino)
+        self.assertEqual(r['tipo'], 'pdf')
+        with open(os.path.join(self.destino, '1.pdf'), 'rb') as f:
+            self.assertEqual(f.read(), original)
+        self.assertEqual(self.sobras(), [])
+        self.assertEqual(os.listdir(self.destino), ['1.pdf'])
+
+    def test_gzip_de_pwg_vira_pdf(self):
+        with open(self.pwg_gray(), 'rb') as f:
+            dados = f.read()
+        r = conv.converter(self.gz('doc.gz', dados), self.destino)
+        self.assertEqual(r['tipo'], 'pdf')
+        self.assertEqual(os.listdir(self.destino), ['1.pdf'])
+        self.assertEqual(self.sobras(), [])
+
+    def test_gzip_bomba_vira_none_sem_sobras(self):
+        antes = self.sobras()
+        caminho = self.gz('bomba.gz', b'%PDF-' + b'\0' * 100000)
+        with mock.patch.object(conv, 'BYTES_MAXIMOS_GZIP', 1000):
+            r = conv.converter(caminho, self.destino)
+        self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': None})
+        self.assertEqual(os.listdir(self.destino), [])
+        self.assertEqual(self.sobras(), antes)
+
+    def test_gzip_corrompido_vira_none_sem_sobras(self):
+        antes = self.sobras()
+        r = conv.converter(self.escrever('x.gz', b'\x1f\x8b\x08\x00lixo'), self.destino)
+        self.assertIsNone(r['tipo'])
+        self.assertEqual(self.sobras(), antes)
 
     def test_pwg_gray_duas_paginas_vira_pdf(self):
         caminho = self.pwg_gray()

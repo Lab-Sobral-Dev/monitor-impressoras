@@ -20,6 +20,7 @@ VALIDADE_TMP = 3600
 INTERVALO_LIMPEZA = 600
 JANELA_DUPLICATA = 6 * 3600  # os ids de job do CUPS recomeçam em 1 quando o contêiner é recriado
 VALIDADE_INVALIDOS = 7 * 86400
+ESPACO_MINIMO_PRONTOS = 3 * 1024 ** 3
 ID_VALIDO = re.compile(r'^\d{13}-\d+$')
 
 
@@ -68,7 +69,7 @@ def _ler_meta(pasta):
 
 
 def _ha_duplicata(captura_dir, id_, meta):
-    """Outra captura do mesmo (fila, job_id): já em prontos/ ou mais antiga em novos/ (retry do CUPS)."""
+    """Outra captura do mesmo (fila, job_id, documento, usuário): já em prontos/ ou mais antiga em novos/ (retry do CUPS)."""
     sufixo = '-' + str(meta['job_id'])
     for sub in ('prontos', 'novos'):
         raiz = os.path.join(captura_dir, sub)
@@ -82,7 +83,9 @@ def _ha_duplicata(captura_dir, id_, meta):
             if sub == 'novos' and outro > id_:
                 continue
             try:
-                if _ler_meta(os.path.join(raiz, outro)).get('fila') == meta['fila']:
+                outra = _ler_meta(os.path.join(raiz, outro))
+                if (outra.get('fila') == meta['fila'] and outra.get('documento') == meta.get('documento')
+                        and outra.get('usuario') == meta.get('usuario')):
                     return True
             except (OSError, ValueError):
                 continue
@@ -152,8 +155,10 @@ def processar(captura_dir, id, consultar_job, agora, converter_fn=_converter_pad
     return 'pronto'
 
 
-def limpar(captura_dir, agora):
-    """Apaga prontos/ com mais de 30 dias, novos/ com mais de 1 dia e tmp/ com mais de 1 hora."""
+def limpar(captura_dir, agora, espaco_livre=lambda caminho: shutil.disk_usage(caminho).free):
+    """Apaga prontos/ com mais de 30 dias, novos/ com mais de 1 dia e tmp/ com mais de 1 hora.
+
+    Depois, se sobrar menos de ESPACO_MINIMO_PRONTOS no disco, apaga os prontos/ mais antigos."""
     apagados = 0
     for sub, validade in (('prontos', VALIDADE_PRONTOS), ('novos', VALIDADE_NOVOS), ('tmp', VALIDADE_TMP),
                        ('invalidos', VALIDADE_INVALIDOS)):
@@ -171,6 +176,22 @@ def limpar(captura_dir, agora):
                     apagados += 1
             except OSError as e:
                 print(f'WARNING: não apagou {caminho}: {e}', file=sys.stderr)
+    prontos = os.path.join(captura_dir, 'prontos')
+    try:
+        if os.path.isdir(prontos) and espaco_livre(captura_dir) < ESPACO_MINIMO_PRONTOS:
+            for nome in sorted(os.listdir(prontos)):
+                caminho = os.path.join(prontos, nome)
+                try:
+                    shutil.rmtree(caminho)
+                except OSError as e:
+                    print(f'WARNING: não apagou {caminho}: {e}', file=sys.stderr)
+                    continue
+                apagados += 1
+                print(f'WARNING: pouco espaço em disco; apaguei o pronto mais antigo {nome}', file=sys.stderr)
+                if espaco_livre(captura_dir) >= ESPACO_MINIMO_PRONTOS:
+                    break
+    except OSError as e:
+        print(f'WARNING: não consegui medir o espaço livre: {e}', file=sys.stderr)
     return apagados
 
 

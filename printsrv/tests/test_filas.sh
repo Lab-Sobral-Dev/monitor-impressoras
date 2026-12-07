@@ -42,7 +42,7 @@ SAIDA="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/filas.conf"
 CODIGO=$?
 
 confere "cupsctl primeiro" "cupsctl --remote-any --share-printers ServerAlias=*" "$(head -n1 "$LOG")"
-ESPERADO_RH="lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o printer-is-shared=true
+ESPERADO_RH="lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job
 lpadmin -p rh -v captura:ipp://192.86.221.13/ipp/print
 cupsenable rh
 cupsaccept rh"

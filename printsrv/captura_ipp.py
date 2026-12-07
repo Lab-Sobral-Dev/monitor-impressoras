@@ -74,16 +74,28 @@ class _ConexaoUnix(http.client.HTTPConnection):
         self.sock.connect(self._caminho)
 
 
+def cabecalhos(por_socket_unix):
+    """Cabeçalhos HTTP do pedido. Só o socket local leva `Authorization: PeerCred root`: é o que
+    faz o cupsd autenticar o cliente pela credencial do processo (sem o cabeçalho a conexão é
+    anônima e o job-originating-host-name vem oculto)."""
+    cab = {'Content-Type': 'application/ipp'}
+    if por_socket_unix:
+        cab['Authorization'] = 'PeerCred root'
+    return cab
+
+
 def consultar_job(job_id, host='127.0.0.1', porta=631, socket_path=SOCKET_CUPS):
     """`{"estado": int, "paginas": int|None, "hostname": str|None}` ou None."""
     try:
         if socket_path and hasattr(socket, 'AF_UNIX') and os.path.exists(socket_path):
             conexao = _ConexaoUnix(socket_path)
+            por_unix = True
         else:
             conexao = http.client.HTTPConnection(host, porta, timeout=10)
+            por_unix = False
         try:
             conexao.request('POST', '/jobs/', body=montar_requisicao(int(job_id)),
-                            headers={'Content-Type': 'application/ipp'})
+                            headers=cabecalhos(por_unix))
             resposta = conexao.getresponse()
             dados = resposta.read()
             if resposta.status != 200:

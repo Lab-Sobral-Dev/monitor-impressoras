@@ -18,6 +18,11 @@ services:
       - printserver_cups_config:/etc/cups
       - printserver_samba_state:/var/lib/samba
       - printserver_captura:/var/spool/captura
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "bash", "-c", "lpstat -r | grep -q 'is running' && echo > /dev/tcp/127.0.0.1/445 && echo > /dev/tcp/127.0.0.1/8631"]
       interval: 30s

@@ -56,7 +56,7 @@ while IFS= read -r linha || [ -n "$linha" ]; do
   fi
 
   ERRO=""
-  if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true; then
+  if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job; then
     echo "FALHOU $fila: lpadmin (driver/impressora): $ERRO"
     falhou=$((falhou + 1))
     continue
