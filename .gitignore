@@ -1,5 +1,6 @@
 backend/node_modules/
 *.db
+backend/impressoes/
 .claude/
 *.log
 ecosystem.config.js

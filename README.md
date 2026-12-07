@@ -75,6 +75,19 @@ ALLOWED_ORIGIN=http://localhost:3000
 
 Importante: sem `DOCKING_SECRET_MONITOR_IMPRESSORAS` ninguem consegue entrar, pois a unica porta de entrada e o SSO do Gestao.
 
+### Visualização de impressões (aba Impressões)
+
+Mostra o conteúdo das impressões capturadas pelo PRINTSRV, por setor e por pessoa, com visualizador de PDF/JPG. Variáveis:
+
+- `PAGELOG_API_URL` / `PAGELOG_API_TOKEN`: endpoint e token do PRINTSRV. Sem eles a coleta fica desativada.
+- `IMPRESSOES_DIR`: pasta dos arquivos capturados. Padrão: `impressoes` ao lado do banco (Docker: `/data/impressoes`, dentro do volume `db_data`). Os arquivos são mantidos por 90 dias.
+
+Requisitos e acesso:
+
+- O conteúdo só aparece depois que o PRINTSRV passa a capturar e as impressoras recebem a GPO (ver `docs/superpowers/specs/2026-12-07-visualizacao-impressoes-design.md`). Períodos em que o PRINTSRV estava fora do ar não têm conteúdo.
+- A aba é restrita: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. A permissão vale no próximo login.
+- Guardar conteúdo de impressão é tratamento de dado pessoal (LGPD). Antes de liberar para mais pessoas, a gestão deve aprovar e os funcionários devem ser informados.
+
 ## Execucao Local
 
 Instale as dependencias:
@@ -154,6 +167,7 @@ npm test
 - `estoque.html`: controle de suprimentos.
 - `usuarios.html`: gerenciamento de usuarios.
 - `relatorios.html`: relatorios tecnicos e operacionais.
+- `impressoes.html`: visualização de impressões capturadas (somente TI, ver acima).
 
 ## Principais Rotas da API
 
