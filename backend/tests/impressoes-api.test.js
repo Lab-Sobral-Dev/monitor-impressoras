@@ -1,0 +1,153 @@
+'use strict';
+
+jest.mock('net-snmp', () => ({
+    createSession: () => ({ get: (_o, cb) => cb(new Error('mocked')), close: () => {} })
+}));
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// Precisa vir antes do require do server: a constante é lida na carga
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'impressoes-api-'));
+process.env.IMPRESSOES_DIR = DIR;
+
+const request = require('supertest');
+const { app, db, dbReady } = require('../server');
+const { entrarViaSSO } = require('./sso');
+
+const auth = s => ({ Authorization: `Bearer ${s.token}` });
+const run = (sql, p = []) => new Promise((ok, ko) => db.run(sql, p, e => (e ? ko(e) : ok())));
+const iso = dias => new Date(Date.now() - dias * 86400000).toISOString();
+
+const PDF = Buffer.from('%PDF-1.4 conteudo de teste');
+let sessao;
+
+async function inserir(o) {
+    await run(
+        `INSERT INTO impressoes_conteudo (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        ['o', o.job, o.fila || 'FILA-X', o.ip, o.usuario, 'PC', o.documento, 1, o.tipo || 'pdf', o.arquivos === undefined ? '[]' : o.arquivos, o.em]
+    );
+}
+
+beforeAll(async () => {
+    await dbReady;
+    await entrarViaSSO(app, 'ti.impressoes');
+    await run(`UPDATE usuarios SET ver_impressoes=1 WHERE usuario='ti.impressoes'`);
+    sessao = await entrarViaSSO(app, 'ti.impressoes');
+
+    fs.mkdirSync(path.join(DIR, 'a'), { recursive: true });
+    fs.writeFileSync(path.join(DIR, 'a', 'doc1.pdf'), PDF);
+
+    await run(`INSERT INTO impressoras (nome, ip, modelo, localizacao, conexao) VALUES ('P1','10.99.0.1','ModeloZ','Setor Zeta','rede')`);
+    await run(`INSERT INTO impressoras (nome, ip, modelo, localizacao, conexao) VALUES ('P1b','10.99.0.1','Outro','Setor Duplicado','rede')`);
+
+    await inserir({ job: 1, ip: '10.99.0.1', usuario: 'zz.ana', documento: 'Relatorio Mensal', em: iso(1), arquivos: JSON.stringify(['a/doc1.pdf']) });
+    await inserir({ job: 2, ip: '10.99.0.1', usuario: 'zz.ana', documento: 'Outro', em: iso(2) });
+    await inserir({ job: 3, ip: '10.99.0.1', usuario: 'zz.bia', documento: 'Planilha', em: iso(3) });
+    await inserir({ job: 4, ip: '10.99.9.9', usuario: 'zz.bia', documento: 'Sem Dono', em: iso(1), fila: 'FILA-DESC' });
+    await inserir({ job: 5, ip: '10.99.0.1', usuario: 'zz.vinte', documento: 'Antigo', em: iso(20) });
+    await inserir({ job: 6, ip: '10.99.0.1', usuario: 'zz.andamento', documento: 'Em andamento', em: iso(1), arquivos: null });
+
+    await run(`INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, ?)`, [iso(60), iso(59)]);
+    await run(`INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, ?)`, ['2026-01-01T00:00:00Z', iso(2)]);
+    await run(`INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, NULL)`, [iso(0.5)]);
+});
+
+test('agrupa por setor da impressora pelo IP e manda desconhecido para "Sem setor"', async () => {
+    const res = await request(app).get('/api/impressoes/setores').set(auth(sessao));
+    expect(res.status).toBe(200);
+    const zeta = res.body.find(s => s.setor === 'Setor Zeta');
+    expect(zeta.total).toBe(3); // job 1, 2, 3 (sem duplicar pelo IP repetido, sem "em andamento")
+    expect(zeta.pessoas).toEqual([{ usuario: 'zz.ana', total: 2 }, { usuario: 'zz.bia', total: 1 }]);
+    expect(res.body.find(s => s.setor === 'Setor Duplicado')).toBeUndefined();
+    const sem = res.body.find(s => s.setor === 'Sem setor');
+    expect(sem.pessoas).toContainEqual({ usuario: 'zz.bia', total: 1 });
+    expect(res.body[res.body.length - 1].setor).toBe('Sem setor');
+});
+
+test('dias=30 inclui item de 20 dias e dias=7 não', async () => {
+    const r30 = await request(app).get('/api/impressoes').query({ dias: 30, usuario: 'zz.vinte' }).set(auth(sessao));
+    expect(r30.body.registros).toHaveLength(1);
+    const r7 = await request(app).get('/api/impressoes').query({ dias: 7, usuario: 'zz.vinte' }).set(auth(sessao));
+    expect(r7.body.registros).toHaveLength(0);
+});
+
+test('dias=5 cai no padrão 7', async () => {
+    const res = await request(app).get('/api/impressoes').query({ dias: 5, usuario: 'zz.ana' }).set(auth(sessao));
+    expect(res.body.registros).toHaveLength(2);
+    const r = await request(app).get('/api/impressoes').query({ dias: 5, usuario: 'zz.vinte' }).set(auth(sessao));
+    expect(r.body.registros).toHaveLength(0);
+});
+
+test('lista traz forma esperada, exclui em andamento e usa modelo/fila', async () => {
+    const res = await request(app).get('/api/impressoes').query({ usuario: 'zz.' }).set(auth(sessao));
+    const docs = res.body.registros.map(r => r.documento);
+    expect(docs).not.toContain('Em andamento');
+    const r1 = res.body.registros.find(r => r.documento === 'Relatorio Mensal');
+    expect(r1).toEqual(expect.objectContaining({ usuario: 'zz.ana', arquivos: 1, tipo: 'pdf', setor: 'Setor Zeta', impressora: 'ModeloZ' }));
+    expect(res.body.registros.find(r => r.documento === 'Outro').arquivos).toBe(0);
+    const sem = res.body.registros.find(r => r.documento === 'Sem Dono');
+    expect(sem.setor).toBe('Sem setor');
+    expect(sem.impressora).toBe('FILA-DESC');
+    const filtrado = await request(app).get('/api/impressoes').query({ setor: 'Sem setor', usuario: 'zz.' }).set(auth(sessao));
+    expect(filtrado.body.registros.map(r => r.documento)).toEqual(['Sem Dono']);
+});
+
+test('busca encontra pelo nome do documento', async () => {
+    const res = await request(app).get('/api/impressoes').query({ busca: 'Relatorio Mens' }).set(auth(sessao));
+    expect(res.body.registros.map(r => r.documento)).toEqual(['Relatorio Mensal']);
+});
+
+test('quedas que tocam o período vêm na lista', async () => {
+    const res = await request(app).get('/api/impressoes').set(auth(sessao));
+    expect(res.body.quedas.some(q => q.fim === null)).toBe(true);
+    expect(res.body.quedas.some(q => q.inicio === '2026-01-01T00:00:00Z')).toBe(true);
+    expect(res.body.quedas).toHaveLength(2); // a queda de 60 dias fica de fora
+    expect(Object.keys(res.body.quedas[0]).sort()).toEqual(['fim', 'inicio']);
+});
+
+describe('arquivo', () => {
+    let id;
+    beforeAll(async () => {
+        const res = await request(app).get('/api/impressoes').query({ busca: 'Relatorio Mens' }).set(auth(sessao));
+        id = res.body.registros[0].id;
+    });
+
+    test('arquivo 1 devolve os bytes com application/pdf', async () => {
+        const res = await request(app).get(`/api/impressoes/${id}/arquivo/1`).set(auth(sessao)).buffer(true).parse((r, cb) => {
+            const c = []; r.on('data', d => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c)));
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(/application\/pdf/);
+        expect(res.headers['content-disposition']).toMatch(/^inline/);
+        expect(res.headers['cache-control']).toBe('private, no-store');
+        expect(res.body.equals(PDF)).toBe(true);
+    });
+
+    test('n fora do intervalo, não numérico ou com ../ dá 404', async () => {
+        for (const n of ['3', '0', 'abc', '..%2F..%2Fbanco.db', '1.5']) {
+            const res = await request(app).get(`/api/impressoes/${id}/arquivo/${n}`).set(auth(sessao));
+            expect(res.status).toBe(404);
+        }
+    });
+
+    test('caminho que escapa do diretório dá 404; em andamento e id inexistente também', async () => {
+        await run(`UPDATE impressoes_conteudo SET arquivos=? WHERE id=?`, [JSON.stringify(['../fora.pdf']), id]);
+        fs.writeFileSync(path.join(path.dirname(DIR), 'fora.pdf'), PDF);
+        expect((await request(app).get(`/api/impressoes/${id}/arquivo/1`).set(auth(sessao))).status).toBe(404);
+        await run(`UPDATE impressoes_conteudo SET arquivos=NULL WHERE id=?`, [id]);
+        expect((await request(app).get(`/api/impressoes/${id}/arquivo/1`).set(auth(sessao))).status).toBe(404);
+        expect((await request(app).get(`/api/impressoes/999999/arquivo/1`).set(auth(sessao))).status).toBe(404);
+    });
+});
+
+test('admin sem a marca recebe 403 nas três rotas', async () => {
+    const admin = await entrarViaSSO(app, 'admin.sem.marca');
+    for (const url of ['/api/impressoes/setores', '/api/impressoes', '/api/impressoes/1/arquivo/1']) {
+        const res = await request(app).get(url).set(auth(admin));
+        expect(res.status).toBe(403);
+    }
+    expect((await request(app).get('/api/impressoes')).status).toBe(401);
+});

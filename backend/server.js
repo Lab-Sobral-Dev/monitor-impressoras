@@ -1495,6 +1495,108 @@ app.get('/api/relatorios/disponibilidade', exigirPermissao('relatorios'), (req, 
     );
 });
 
+// ── Visualização de impressões (conteúdo coletado do PRINTSRV) ────────────────
+// Período em dias (7/30/90) e limite ISO-8601 UTC, comparável com impresso_em
+function limitePeriodoImpressoes(valor) {
+    const dias = new Set([7, 30, 90]).has(Number(valor)) ? Number(valor) : 7;
+    return new Date(Date.now() - dias * 86400000).toISOString();
+}
+
+// Setor/modelo da impressora de rede pelo IP (uma só, mesmo com cadastros repetidos); USB não tem IP
+const SQL_SETOR_IMPRESSORA = `(SELECT NULLIF(TRIM(p.localizacao), '') FROM impressoras p
+    WHERE p.ip = c.ip_destino AND COALESCE(p.conexao, 'rede') <> 'usb' ORDER BY p.id LIMIT 1)`;
+const SQL_MODELO_IMPRESSORA = `(SELECT NULLIF(TRIM(p.modelo), '') FROM impressoras p
+    WHERE p.ip = c.ip_destino AND COALESCE(p.conexao, 'rede') <> 'usb' ORDER BY p.id LIMIT 1)`;
+
+app.get('/api/impressoes/setores', exigirVerImpressoes, async (req, res, next) => {
+    try {
+        const linhas = await consultarTodos(
+            `SELECT COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') AS setor, c.usuario AS usuario, COUNT(*) AS total
+             FROM impressoes_conteudo c
+             WHERE c.arquivos IS NOT NULL AND c.impresso_em >= ?
+             GROUP BY setor, c.usuario`,
+            [limitePeriodoImpressoes(req.query.dias)]
+        );
+        const porSetor = new Map();
+        for (const l of linhas) {
+            if (!porSetor.has(l.setor)) porSetor.set(l.setor, { setor: l.setor, total: 0, pessoas: [] });
+            const s = porSetor.get(l.setor);
+            s.total += l.total;
+            s.pessoas.push({ usuario: l.usuario, total: l.total });
+        }
+        const setores = [...porSetor.values()];
+        for (const s of setores) s.pessoas.sort((a, b) => b.total - a.total || String(a.usuario).localeCompare(String(b.usuario)));
+        // "Sem setor" sempre por último
+        setores.sort((a, b) => (a.setor === 'Sem setor') - (b.setor === 'Sem setor') || a.setor.localeCompare(b.setor));
+        res.json(setores);
+    } catch (err) { next(err); }
+});
+
+app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
+    try {
+        const limite = limitePeriodoImpressoes(req.query.dias);
+        const condicoes = ['c.arquivos IS NOT NULL', 'c.impresso_em >= ?'];
+        const params = [limite];
+        if (req.query.usuario) {
+            condicoes.push('c.usuario LIKE ?');
+            params.push(`%${req.query.usuario}%`);
+        }
+        if (req.query.busca) {
+            condicoes.push('(c.usuario LIKE ? OR c.documento LIKE ?)');
+            params.push(`%${req.query.busca}%`, `%${req.query.busca}%`);
+        }
+        if (req.query.setor) {
+            condicoes.push(`COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') = ?`);
+            params.push(String(req.query.setor));
+        }
+        const linhas = await consultarTodos(
+            `SELECT c.id, c.usuario, c.documento, c.paginas, c.tipo, c.arquivos, c.impresso_em,
+                    COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') AS setor,
+                    COALESCE(${SQL_MODELO_IMPRESSORA}, c.fila) AS impressora
+             FROM impressoes_conteudo c
+             WHERE ${condicoes.join(' AND ')}
+             ORDER BY c.impresso_em DESC, c.id DESC
+             LIMIT 500`,
+            params
+        );
+        const registros = linhas.map(l => {
+            let qtd = 0;
+            try { const a = JSON.parse(l.arquivos); qtd = Array.isArray(a) ? a.length : 0; } catch { qtd = 0; }
+            return { ...l, arquivos: qtd };
+        });
+        // Quedas do PRINTSRV que tocam o período (ainda em andamento ou terminadas depois do limite)
+        const quedas = await consultarTodos(
+            `SELECT inicio, fim FROM printsrv_quedas WHERE fim IS NULL OR fim >= ? ORDER BY inicio`,
+            [limite]
+        );
+        res.json({ registros, quedas });
+    } catch (err) { next(err); }
+});
+
+app.get('/api/impressoes/:id/arquivo/:n', exigirVerImpressoes, async (req, res, next) => {
+    try {
+        if (!/^\d+$/.test(req.params.n) || !/^\d+$/.test(req.params.id)) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        const [reg] = await consultarTodos('SELECT tipo, arquivos FROM impressoes_conteudo WHERE id = ?', [Number(req.params.id)]);
+        if (!reg || reg.arquivos === null) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        let lista;
+        try { lista = JSON.parse(reg.arquivos); } catch { lista = []; }
+        const rel = Array.isArray(lista) ? lista[Number(req.params.n) - 1] : undefined;
+        if (typeof rel !== 'string' || !rel) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        // Impede sair do diretório de impressões
+        const base = path.resolve(IMPRESSOES_DIR);
+        const completo = path.resolve(base, rel);
+        if (!completo.startsWith(base + path.sep)) return res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        res.set({
+            'Content-Type': reg.tipo === 'jpg' ? 'image/jpeg' : 'application/pdf',
+            'Content-Disposition': 'inline',
+            'Cache-Control': 'private, no-store'
+        });
+        res.sendFile(completo, err => {
+            if (err && !res.headersSent) res.status(404).json({ erro: 'Arquivo não encontrado.' });
+        });
+    } catch (err) { next(err); }
+});
+
 app.get('/api/relatorios/auditoria', exigirPermissao('relatorios'), (req, res, next) => {
     const diasPermitidos = new Set([7, 30, 90, 180]);
     const dias = diasPermitidos.has(Number(req.query.dias)) ? Number(req.query.dias) : 7;
