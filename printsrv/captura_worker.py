@@ -18,6 +18,8 @@ VALIDADE_PRONTOS = 30 * 86400
 VALIDADE_NOVOS = 86400
 VALIDADE_TMP = 3600
 INTERVALO_LIMPEZA = 600
+JANELA_DUPLICATA = 6 * 3600  # os ids de job do CUPS recomeçam em 1 quando o contêiner é recriado
+VALIDADE_INVALIDOS = 7 * 86400
 ID_VALIDO = re.compile(r'^\d{13}-\d+$')
 
 
@@ -49,12 +51,12 @@ def _converter_com_limite(converter_fn, documento, destino, tempo_maximo):
                 resultado = recebe.recv()
             except EOFError:
                 resultado = None
-        filho.join(5)
+            filho.join(5)
+        else:
+            print(f'WARNING: conversão passou de {tempo_maximo}s; descartada', file=sys.stderr)
         if filho.is_alive():
-            if resultado is None:
-                print(f'WARNING: conversão passou de {tempo_maximo}s; descartada', file=sys.stderr)
             filho.kill()
-            filho.join()
+        filho.join()
         return resultado if isinstance(resultado, dict) else None
     finally:
         recebe.close()
@@ -74,6 +76,8 @@ def _ha_duplicata(captura_dir, id_, meta):
             continue
         for outro in os.listdir(raiz):
             if outro == id_ or not outro.endswith(sufixo) or not ID_VALIDO.match(outro):
+                continue
+            if abs(int(outro[:13]) - int(id_[:13])) > JANELA_DUPLICATA * 1000:
                 continue
             if sub == 'novos' and outro > id_:
                 continue
@@ -96,7 +100,18 @@ def processar(captura_dir, id, consultar_job, agora, converter_fn=_converter_pad
         shutil.rmtree(novo, ignore_errors=True)
         return 'pronto'
 
-    meta = _ler_meta(novo)
+    try:
+        meta = _ler_meta(novo)
+        if not isinstance(meta, dict):
+            raise ValueError('meta.json não é um objeto')
+        meta['fila'], int(meta['job_id'])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        invalido = os.path.join(captura_dir, 'invalidos', id)
+        os.makedirs(os.path.dirname(invalido), exist_ok=True)
+        shutil.rmtree(invalido, ignore_errors=True)
+        os.rename(novo, invalido)
+        print(f'ERRO: captura {id} com meta.json inválido ({e!r}); movida para invalidos/', file=sys.stderr)
+        return 'descartado'
     if _ha_duplicata(captura_dir, id, meta):
         shutil.rmtree(novo, ignore_errors=True)
         return 'descartado'
@@ -114,9 +129,11 @@ def processar(captura_dir, id, consultar_job, agora, converter_fn=_converter_pad
     os.makedirs(tmp)
     try:
         resultado = _converter_com_limite(converter_fn, os.path.join(novo, 'doc-001'), tmp, tempo_maximo)
-    except Exception as e:
-        print(f'WARNING: conversão de {id} falhou: {e!r}', file=sys.stderr)
-        resultado = None
+    except BaseException:
+        # falha de infraestrutura (ex.: não conseguiu criar o processo): não vira tipo null,
+        # o `rodar` tenta de novo na próxima volta
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     if resultado is None or not resultado.get('tipo'):
         contadas = resultado.get('paginas_contadas') if resultado else None
         shutil.rmtree(tmp, ignore_errors=True)
@@ -138,7 +155,8 @@ def processar(captura_dir, id, consultar_job, agora, converter_fn=_converter_pad
 def limpar(captura_dir, agora):
     """Apaga prontos/ com mais de 30 dias, novos/ com mais de 1 dia e tmp/ com mais de 1 hora."""
     apagados = 0
-    for sub, validade in (('prontos', VALIDADE_PRONTOS), ('novos', VALIDADE_NOVOS), ('tmp', VALIDADE_TMP)):
+    for sub, validade in (('prontos', VALIDADE_PRONTOS), ('novos', VALIDADE_NOVOS), ('tmp', VALIDADE_TMP),
+                       ('invalidos', VALIDADE_INVALIDOS)):
         raiz = os.path.join(captura_dir, sub)
         if not os.path.isdir(raiz):
             continue

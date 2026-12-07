@@ -3,6 +3,8 @@ import io
 import json
 import os
 import shutil
+import socket
+import socketserver
 import struct
 import sys
 import tempfile
@@ -10,6 +12,8 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from unittest import mock
 
 from PIL import Image
 
@@ -177,6 +181,40 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.processar(b, None), 'pronto')
         self.assertEqual(self.processar(a, None), 'pronto')
 
+    def test_duplicata_fora_da_janela_nao_e_duplicata(self):
+        antigo = self.criar(ms=MS, job_id=7)
+        self.processar(antigo, None)
+        novo = self.criar(ms=MS + 25 * 3600 * 1000, job_id=7)
+        self.assertEqual(self.processar(novo, None, agora=MS / 1000 + 25 * 3600 + 60), 'pronto')
+        proximo = self.criar(ms=MS + 25 * 3600 * 1000 + 600000, job_id=7)
+        self.assertEqual(self.processar(proximo, None, agora=MS / 1000 + 25 * 3600 + 700), 'descartado')
+
+    def test_meta_corrompido_vai_para_invalidos(self):
+        id_ = self.criar()
+        with open(os.path.join(self.dir, 'novos', id_, 'meta.json'), 'w') as f:
+            f.write('{quebrado')
+        self.assertEqual(self.processar(id_, None), 'descartado')
+        self.assertFalse(self.existe('novos', id_))
+        self.assertTrue(self.existe('invalidos', id_))
+
+    def test_limpar_apaga_invalidos_com_mais_de_7_dias(self):
+        agora = time.time()
+        for nome, idade in (('velho', 8 * 86400), ('novo', 6 * 86400)):
+            p = os.path.join(self.dir, 'invalidos', nome)
+            os.makedirs(p)
+            os.utime(p, (agora - idade, agora - idade))
+        self.assertEqual(worker.limpar(self.dir, agora), 1)
+        self.assertEqual(os.listdir(os.path.join(self.dir, 'invalidos')), ['novo'])
+
+    def test_falha_ao_criar_o_filho_propaga_e_preserva_novos(self):
+        id_ = self.criar()
+        with mock.patch.object(worker.multiprocessing, 'get_context', side_effect=OSError('sem memória')):
+            with self.assertRaises(OSError):
+                self.processar(id_, None)
+        self.assertTrue(self.existe('novos', id_))
+        self.assertFalse(self.existe('prontos', id_))
+        self.assertFalse(self.existe('tmp', id_))
+
     def test_limpar_respeita_prazos(self):
         agora = time.time()
         dia = 86400
@@ -267,7 +305,7 @@ class IppTest(unittest.TestCase):
                   + attr(0x21, 'job-impressions-completed', struct.pack('>i', 4))
                   + attr(0x42, 'job-originating-host-name', b'PC-RH-01'))
         self.servidor.resposta = self.resposta(0, extras)
-        r = captura_ipp.consultar_job(42, '127.0.0.1', self.porta)
+        r = captura_ipp.consultar_job(42, '127.0.0.1', self.porta, socket_path='/nao/existe')
         self.assertEqual(r, {'estado': 9, 'paginas': 4, 'hostname': 'PC-RH-01'})
         caminho, tipo, corpo = self.servidor.recebido
         self.assertEqual((caminho, tipo), ('/jobs/', 'application/ipp'))
@@ -277,21 +315,54 @@ class IppTest(unittest.TestCase):
 
     def test_campos_ausentes_viram_none(self):
         self.servidor.resposta = self.resposta(0, attr(0x23, 'job-state', struct.pack('>i', 5)))
-        self.assertEqual(captura_ipp.consultar_job(1, '127.0.0.1', self.porta),
+        self.assertEqual(captura_ipp.consultar_job(1, '127.0.0.1', self.porta, socket_path='/nao/existe'),
                          {'estado': 5, 'paginas': None, 'hostname': None})
 
     def test_resposta_404_devolve_none(self):
         self.servidor.resposta = None
-        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta))
+        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta, socket_path='/nao/existe'))
 
     def test_job_inexistente_devolve_none(self):
         self.servidor.resposta = self.resposta(0x0406)
-        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta))
+        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta, socket_path='/nao/existe'))
+
+    @unittest.skipUnless(hasattr(socket, 'AF_UNIX'), 'sem AF_UNIX')
+    def test_consulta_pelo_socket_local(self):
+        caminho = os.path.join(tempfile.mkdtemp(), 'cups.sock')
+        self.addCleanup(shutil.rmtree, os.path.dirname(caminho), True)
+        resposta = self.resposta(0, attr(0x23, 'job-state', struct.pack('>i', 9))
+                                 + attr(0x42, 'job-originating-host-name', b'PC-X'))
+        recebido = []
+
+        class Tratador(BaseHTTPRequestHandler):
+            def do_POST(self):
+                recebido.append((self.path, self.headers.get('Host')))
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(resposta)))
+                self.end_headers()
+                self.wfile.write(resposta)
+
+            def log_message(self, *a):
+                pass
+
+        class Servidor(socketserver.UnixStreamServer):
+            def get_request(self):
+                c, _ = super().get_request()
+                return c, ('local', 0)
+
+        srv = Servidor(caminho, Tratador)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        r = captura_ipp.consultar_job(5, '127.0.0.1', 1, socket_path=caminho)  # porta 1: TCP não serve
+        self.assertEqual(r, {'estado': 9, 'paginas': None, 'hostname': 'PC-X'})
+        self.assertEqual(recebido, [('/jobs/', 'localhost')])
 
     def test_servidor_fora_devolve_none(self):
         self.servidor.shutdown()
         self.servidor.server_close()
-        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta))
+        self.assertIsNone(captura_ipp.consultar_job(1, '127.0.0.1', self.porta, socket_path='/nao/existe'))
 
 
 if __name__ == '__main__':

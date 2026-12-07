@@ -3,6 +3,8 @@
 Usa apenas a biblioteca padrão. Devolve None em qualquer erro ou job inexistente.
 """
 import http.client
+import os
+import socket
 import struct
 
 OP_GET_JOB_ATTRIBUTES = 0x0009
@@ -55,10 +57,30 @@ def interpretar_resposta(dados):
     return status, atributos
 
 
-def consultar_job(job_id, host='127.0.0.1', porta=631):
+SOCKET_CUPS = '/run/cups/cups.sock'
+
+
+class _ConexaoUnix(http.client.HTTPConnection):
+    """HTTP pelo socket local do CUPS: como root (PeerCred) vale a política @SYSTEM e o CUPS
+    devolve atributos privados do job, como job-originating-host-name."""
+
+    def __init__(self, caminho):
+        super().__init__('localhost', timeout=10)
+        self._caminho = caminho
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self._caminho)
+
+
+def consultar_job(job_id, host='127.0.0.1', porta=631, socket_path=SOCKET_CUPS):
     """`{"estado": int, "paginas": int|None, "hostname": str|None}` ou None."""
     try:
-        conexao = http.client.HTTPConnection(host, porta, timeout=10)
+        if socket_path and hasattr(socket, 'AF_UNIX') and os.path.exists(socket_path):
+            conexao = _ConexaoUnix(socket_path)
+        else:
+            conexao = http.client.HTTPConnection(host, porta, timeout=10)
         try:
             conexao.request('POST', '/jobs/', body=montar_requisicao(int(job_id)),
                             headers={'Content-Type': 'application/ipp'})
