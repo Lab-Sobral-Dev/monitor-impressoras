@@ -11,6 +11,15 @@ Código do servidor de impressão PRINTSRV (container Docker em 192.86.221.216, 
 - `krb5.conf` - configuração do Kerberos.
 - `pagelog_api.py` - API de log de páginas (autenticada por `PAGELOG_API_TOKEN`).
 - `backend-pagecount.py` - backend CUPS que conta páginas.
+- `backend-captura.py` - backend CUPS `captura`: copia o documento para `novos/` e repassa à impressora (ipp/ipps/socket).
+- `captura_armazem.py` - leitura do armazém de capturas (`prontos/`) usada pela API.
+- `captura_conversao.py` - converte o documento capturado (PDF, PWG-raster, JPEG, gzip) em PDF/JPG.
+- `captura_ipp.py` - cliente IPP mínimo que consulta estado, páginas e host de origem do job.
+- `captura_worker.py` - worker: converte `novos/` em `prontos/` e faz a limpeza (idade e espaço).
+- `filas.sh` / `filas.conf` - criam/atualizam as filas CUPS com o backend de captura.
+- `vigia/` - vigia systemd que reinicia o contêiner quando fica unhealthy.
+- `zabbix/` - `configurar_alertas.py`, alertas do Zabbix para o PRINTSRV.
+- `tests/` - testes (`python -m unittest discover -s printsrv/tests`, `test_filas.sh`, `test_vigia.sh`).
 - `.env.example` - modelo do `.env`. O `.env` real nunca entra no git (está no `.gitignore`).
 
 ## Implantação
@@ -28,9 +37,47 @@ Dentro do contêiner (`sudo docker exec printserver ...`):
 2. Ver o que será feito, sem executar: `FILAS_DRY=1 /opt/printsrv/filas.sh /opt/printsrv/filas.conf`.
 3. Rodar de verdade: `/opt/printsrv/filas.sh /opt/printsrv/filas.conf`. A última linha é `OK n / FALHOU m`.
 
+Notas sobre o `cupsctl` do `filas.sh`: `--share-printers` liga o Browsing do CUPS (inofensivo sem avahi); `ServerAlias=*` desliga a checagem do cabeçalho Host, mas o `/admin` continua exigindo acesso local.
+
 Rodar o `filas.sh` de novo abre uma janela de alguns segundos por fila em que as impressões não são capturadas (entre as duas chamadas do `lpadmin`, a fila aponta direto para a impressora). Rodar fora do expediente.
 
 ## Vigia do contêiner
 
 O vigia (`vigia/instalar.sh`, via sudo) reinicia o `printserver` quando fica unhealthy ou parado (máx. 3 vezes por hora).
 Para parar o contêiner de propósito, rode antes `sudo systemctl stop printsrv-vigia.timer`; senão o vigia o sobe de novo em até 1 minuto.
+
+## Checklist da primeira implantação
+
+1. Antes de reconstruir: `lpstat -o` deve estar vazio. Se o vigia já estiver instalado, pare o timer durante o build e religue depois:
+   ```
+   sudo systemctl stop printsrv-vigia.timer
+   sudo systemctl start printsrv-vigia.timer
+   ```
+2. Espaço em disco bem acima de 1 GiB:
+   ```
+   df -h /var/lib/docker
+   ```
+3. Depois do build, rodar os testes no contêiner (a partir de `~/printserver`; o Ubuntu 24.04 traz Pillow 10.2):
+   ```
+   sudo docker cp tests printserver:/tmp/t && sudo docker exec printserver python3 -m unittest discover -s /tmp/t
+   ```
+4. Conferir os backends (`captura` deve ser 0700 root e o `ipps` deve existir):
+   ```
+   sudo docker exec printserver ls -l /usr/lib/cups/backend/captura /usr/lib/cups/backend/ipp /usr/lib/cups/backend/ipps /usr/lib/cups/backend/socket
+   ```
+5. Drivers e filas: seguir "Implantação das filas" (`lpinfo -m | grep -E 'sample.drv/generic|everywhere'`, depois `FILAS_DRY=1`, depois a execução real).
+6. Depois da primeira impressão de teste, ver os primeiros bytes do arquivo d (esperado `%PDF` ou `RaS2`; `1f8b` é gzip, já tratado) e consultar o job (esperado estado 9 e hostname preenchido; com `HostNameLookups Off` é o IP do PC):
+   ```
+   sudo docker exec printserver sh -c 'xxd /var/spool/cups/d000NN-001 | head -1'
+   sudo docker exec printserver python3 -c 'import sys; sys.path.insert(0,"/opt"); import captura_ipp; print(captura_ipp.consultar_job(NN))'
+   ```
+7. Imprimir um documento com acentos no nome e conferir se `prontos/<id>/meta.json` mostra os acentos corretamente.
+8. O `.env` deve ter um `PAGELOG_API_TOKEN` longo. Opcional: restringir a porta 8631 ao IP do servidor do Tinta Branca com uma regra iptables na cadeia `DOCKER-USER`.
+9. De outro PC, o `/admin` deve ser negado (403):
+   ```
+   curl -I http://192.86.221.216:631/admin
+   ```
+10. Teste de falha: parar o cupsd e conferir `/api/conteudos` com 503, contêiner unhealthy em cerca de 90 s, reinício pelo vigia (`journalctl -t printsrv-vigia`) e, após 5 min, alerta do Zabbix na porta 631 e e-mail de recuperação:
+    ```
+    sudo docker exec printserver supervisorctl stop cupsd
+    ```

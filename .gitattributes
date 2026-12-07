@@ -1,1 +1,6 @@
 printsrv/** text eol=lf
+*.pyc binary
+*.pdf binary
+*.jpg binary
+*.png binary
+*.tgz binary
