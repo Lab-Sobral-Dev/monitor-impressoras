@@ -5,22 +5,38 @@ param(
     [Parameter(Mandatory)][ValidateSet('Inventario', 'Trocar', 'Desfazer')][string]$Modo,
     [string]$Relatorio = '',
     [string]$SomenteNomes = '*',
-    [string]$Pasta = 'C:\ProgramData\PrintsrvGpo'
+    [string]$Pasta = 'C:\ProgramData\PrintsrvGpo',
+    # so para teste: o Trocar so roda se este host responder na 631
+    [string]$HostPrintsrv = '192.86.221.216'
 )
 
 $ErrorActionPreference = 'Stop'
 $FONTE = 'PrintsrvGpo'
 $TAREFA = 'PrintsrvGpo-Contingencia'
 $LogArq = Join-Path $Pasta 'log.txt'
+$SIDS_ADMIN = 'S-1-5-18', 'S-1-5-32-544'
+# ate a pasta ser conferida, o log fica em memoria (como SYSTEM, nunca escrever numa pasta que um usuario controla)
+$script:LogPronto = $false
+$script:LogMemoria = @()
 
 function Write-Log {
     param([string]$Msg)
+    $linha = "{0} [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Modo, $Msg
+    if (-not $script:LogPronto) { $script:LogMemoria += $linha; return }
     try {
         if ((Test-Path -LiteralPath $LogArq) -and (Get-Item -LiteralPath $LogArq).Length -gt 1MB) {
             Move-Item -LiteralPath $LogArq -Destination (Join-Path $Pasta 'log.old.txt') -Force
         }
-        Add-Content -LiteralPath $LogArq -Value ("{0} [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Modo, $Msg)
+        Add-Content -LiteralPath $LogArq -Value $linha
     } catch { }
+}
+
+function Enable-Log {
+    $script:LogPronto = $true
+    if ($script:LogMemoria.Count -gt 0) {
+        try { Add-Content -LiteralPath $LogArq -Value $script:LogMemoria } catch { }
+        $script:LogMemoria = @()
+    }
 }
 
 function Write-Evento {
@@ -29,63 +45,151 @@ function Write-Evento {
     try { Write-EventLog -LogName Application -Source $FONTE -EventId $Id -EntryType $Tipo -Message $Msg } catch { Write-Log "falha ao gravar evento: $_" }
 }
 
+function Test-PastaConfiavel {
+    # Pasta que so SYSTEM/Administradores controlam: dono SYSTEM ou Administradores, heranca desligada,
+    # so regras Allow desses dois, e nao e link/juncao. (Versao curta de Test-AclEndurecida, usada antes do modulo carregar.)
+    param([string]$Caminho)
+    try {
+        $it = Get-Item -LiteralPath $Caminho -Force -ErrorAction Stop
+        if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+        $sidT = [System.Security.Principal.SecurityIdentifier]
+        $acl = Get-Acl -LiteralPath $Caminho
+        if ($SIDS_ADMIN -notcontains $acl.GetOwner($sidT).Value) { return $false }
+        if (-not $acl.AreAccessRulesProtected) { return $false }
+        foreach ($r in $acl.GetAccessRules($true, $true, $sidT)) {
+            if ([string]$r.AccessControlType -ne 'Allow' -or $SIDS_ADMIN -notcontains $r.IdentityReference.Value) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
 # exclusao mutua entre execucoes (GPO e contingencia nao mexem nas impressoras ao mesmo tempo)
-$mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
 $tem = $false
-try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+try {
+    $mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
+    try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+} catch {
+    # ex.: administrador rodando enquanto o SYSTEM segura o mutex (UnauthorizedAccess)
+    if (Test-PastaConfiavel $Pasta) { $script:LogPronto = $true; Write-Log "mutex Global\PrintsrvGpo inacessivel ($_); outra execucao em andamento" }
+    exit 0
+}
 if (-not $tem) {
-    try { if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } } catch { }
-    Write-Log 'outra execucao em andamento'
+    if (Test-PastaConfiavel $Pasta) { $script:LogPronto = $true; Write-Log 'outra execucao em andamento' }
     exit 0
 }
 try {
-# --- pasta, origem de eventos, copias locais -------------------------------------------------
-try {
-    if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null }
-} catch {
-    Write-Error "nao foi possivel criar $Pasta : $_"
-    exit 1
-}
 try {
     if (-not [System.Diagnostics.EventLog]::SourceExists($FONTE)) {
         New-EventLog -LogName Application -Source $FONTE
     }
 } catch { Write-Log "nao foi possivel criar a origem de eventos: $_" }
 
+$elevado = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# --- modulo: da origem (NETLOGON); a copia local so se a origem faltar e a pasta for confiavel -------
 $origem = $PSScriptRoot
+$moduloLocal = Join-Path $Pasta 'PrintsrvGpo.psm1'
+$mapaLocal = Join-Path $Pasta 'mapa.csv'
+$moduloFonte = Join-Path $origem 'PrintsrvGpo.psm1'
+try {
+    if (Test-Path -LiteralPath $moduloFonte) {
+        Import-Module $moduloFonte -Force
+    } elseif ($elevado -and -not (Test-PastaConfiavel $Pasta)) {
+        Write-Evento 290 "modulo ausente em $origem e a pasta $Pasta nao e confiavel (ACL); nada a fazer." 'Error'
+        exit 1
+    } elseif (Test-Path -LiteralPath $moduloLocal) {
+        Import-Module $moduloLocal -Force
+    } else {
+        Write-Evento 290 "modulo ausente em $origem e em $Pasta; nada a fazer." 'Error'
+        exit 1
+    }
+} catch {
+    Write-Evento 290 "falha ao carregar o modulo: $_" 'Error'
+    exit 1
+}
+
+# --- pasta local protegida (so SYSTEM e Administradores) --------------------------------------------
+function Initialize-PastaSegura {
+    # Devolve 'ok' (ja estava protegida) ou 'nova' (criada agora: nenhuma copia local e confiavel). Lanca erro se nao conseguir.
+    # Pasta existente sem a ACL protegida (criada por usuario, ou por versao antiga): e renomeada para
+    # '<pasta>.nao-confiavel-<data>' (nunca apagada nem percorrida: pode ter links) e uma nova e criada.
+    $velha = ''
+    if (Test-Path -LiteralPath $Pasta) {
+        $it = Get-Item -LiteralPath $Pasta -Force
+        $ehLink = [bool]($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+        if (-not $ehLink -and (Test-AclEndurecida (Get-AclResumo -Caminho $Pasta))) { return 'ok' }
+        if ($ehLink) {
+            cmd.exe /c rmdir "$Pasta" | Out-Null   # remove so o link, nunca o destino
+        } else {
+            $velha = $Pasta + '.nao-confiavel-' + (Get-Date -Format 'yyyyMMddHHmmss')
+            Move-Item -LiteralPath $Pasta -Destination $velha
+        }
+        if (Test-Path -LiteralPath $Pasta) { throw "$Pasta nao pode ser substituida" }
+    }
+    # cria ja com a ACL protegida (sem janela em que a pasta herda a ACL do ProgramData)
+    $ds = New-Object System.Security.AccessControl.DirectorySecurity
+    $ds.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $SIDS_ADMIN) {
+        $id = New-Object System.Security.Principal.SecurityIdentifier($sid)
+        $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    [System.IO.Directory]::CreateDirectory($Pasta, $ds) | Out-Null
+    $null = & icacls.exe $Pasta /setowner '*S-1-5-32-544' /C /Q 2>&1
+    if (-not (Test-AclEndurecida (Get-AclResumo -Caminho $Pasta))) { throw "a ACL de $Pasta nao ficou protegida" }
+    if ($velha -ne '') {
+        # dados do PC (backup/estados) so vem da pasta antiga se ela e os arquivos eram do SYSTEM/Administradores
+        $sidT = [System.Security.Principal.SecurityIdentifier]
+        if ($SIDS_ADMIN -contains (Get-Acl -LiteralPath $velha).GetOwner($sidT).Value) {
+            foreach ($arq in 'backup.json', 'estado.json', 'trocar-estado.json') {
+                $f = Join-Path $velha $arq
+                if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+                $fi = Get-Item -LiteralPath $f -Force
+                if (($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or ($SIDS_ADMIN -notcontains (Get-Acl -LiteralPath $f).GetOwner($sidT).Value)) { continue }
+                [System.IO.File]::WriteAllBytes((Join-Path $Pasta $arq), [System.IO.File]::ReadAllBytes($f))
+            }
+        }
+        Write-Evento 290 "a pasta $Pasta nao tinha a ACL protegida; foi renomeada para $velha e recriada (so SYSTEM e Administradores). Conferir e apagar $velha (o log antigo pode ter nomes de documentos e usuarios)." 'Warning'
+    }
+    return 'nova'
+}
+
+$pastaEstado = 'ok'
+if ($elevado) {
+    try { $pastaEstado = Initialize-PastaSegura }
+    catch { Write-Evento 290 "nao foi possivel proteger $Pasta : $_" 'Error'; exit 1 }
+} else {
+    try { if (-not (Test-Path -LiteralPath $Pasta)) { New-Item -ItemType Directory -Path $Pasta -Force | Out-Null } }
+    catch { Write-Error "nao foi possivel criar $Pasta : $_"; exit 1 }
+    Write-Log "aviso: execucao sem privilegio de administrador; a ACL de $Pasta nao foi protegida (so para teste)"
+}
+Enable-Log
+
+# --- copias locais (usadas pela tarefa de contingencia) -------------------------------------------
+$copiaFalhou = $false
 foreach ($arq in 'PrintsrvGpo.psm1', 'printsrv-contingencia.ps1', 'mapa.csv') {
     $src = Join-Path $origem $arq
     $dst = Join-Path $Pasta $arq
     if ($origem -ieq $Pasta) { continue }
-    if (-not (Test-Path -LiteralPath $src)) { Write-Log "aviso: $arq nao existe em $origem"; continue }
+    if (-not (Test-Path -LiteralPath $src)) { Write-Log "aviso: $arq nao existe em $origem"; $copiaFalhou = $true; continue }
     try { Copy-Item -LiteralPath $src -Destination $dst -Force }
-    catch { Write-Log "aviso: copia de $arq falhou ($_); usa a copia local, se houver" }
+    catch { Write-Log "aviso: copia de $arq falhou ($_); usa a copia local, se houver"; $copiaFalhou = $true }
 }
-
-$moduloLocal = Join-Path $Pasta 'PrintsrvGpo.psm1'
-$mapaLocal = Join-Path $Pasta 'mapa.csv'
-if (-not (Test-Path -LiteralPath $moduloLocal) -or -not (Test-Path -LiteralPath $mapaLocal)) {
-    Write-Evento 290 "modulo ou mapa ausente em $Pasta; nada a fazer." 'Error'
+if ($copiaFalhou -and $pastaEstado -eq 'nova') {
+    Write-Evento 290 "$Pasta foi recriada e a copia dos arquivos de $origem falhou; nada a fazer nesta execucao." 'Error'
     exit 1
 }
 
+$mapaFonte = Join-Path $origem 'mapa.csv'
+$mapaArq = if (Test-Path -LiteralPath $mapaFonte) { $mapaFonte } else { $mapaLocal }
 try {
-    Import-Module $moduloLocal -Force
-    $mapa = Import-PrintsrvMapa -Caminho $mapaLocal
+    $mapa = Import-PrintsrvMapa -Caminho $mapaArq
 } catch {
-    Write-Evento 290 "falha ao carregar modulo/mapa: $_" 'Error'
+    Write-Evento 290 "falha ao carregar o mapa ${mapaArq}: $_" 'Error'
     exit 1
 }
 
 # --- funcoes do script -------------------------------------------------------------------------
 $BackupArq = Join-Path $Pasta 'backup.json'
-
-function Read-Backup {
-    if (-not (Test-Path -LiteralPath $BackupArq)) { return @() }
-    $txt = Get-Content -LiteralPath $BackupArq -Raw -Encoding UTF8
-    if ([string]::IsNullOrWhiteSpace($txt)) { return @() }
-    return @($txt | ConvertFrom-Json)
-}
 
 function Save-Backup {
     param($Lista)
@@ -96,15 +200,31 @@ function Save-Backup {
 }
 
 function Read-BackupOuSai {
-    try { return @(Read-Backup) }
+    try { return @(Read-BackupPrintsrv -Caminho $BackupArq) }
     catch { Write-Evento 290 "backup.json ilegivel em ${BackupArq}: $_" 'Error'; exit 1 }
 }
+
+function Invoke-Recuperacao {
+    # Impressora do backup.json que sumiu (troca/contingencia interrompida, exclusao adiada do spooler):
+    # recria com o driver e a porta originais. Leitura falha ou vazia: nao recupera nada.
+    try { $bk = @(Read-BackupPrintsrv -Caminho $BackupArq) } catch { Write-Log "aviso: recuperacao pulada, backup.json ilegivel: $_"; return }
+    if ($bk.Count -eq 0) { return }
+    try { $nomes = @(Get-Printer -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { Write-Log "aviso: recuperacao pulada, Get-Printer falhou: $_"; return }
+    foreach ($b in @(Get-ImpressorasARecuperar -Backup $bk -Existentes $nomes -Filtro $SomenteNomes)) {
+        $ok = $false
+        try { $ok = Invoke-RecuperarDoBackup -Entrada $b } catch { Write-Log "erro ao recuperar $($b.Nome): $_" }
+        if ($ok) { Write-Evento 290 "$($b.Nome) recriada a partir do backup (driver '$($b.Driver)', porta '$($b.Porta)'): a impressora tinha sumido." 'Warning' }
+        else { Write-Evento 290 "$($b.Nome) : IMPRESSORA AUSENTE e a recriacao a partir do backup falhou (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip)); nova tentativa na proxima execucao." 'Error' }
+    }
+}
+
+if ($Modo -ne 'Inventario') { Invoke-Recuperacao }
 
 # --- leitura das impressoras e decisao ---------------------------------------------------------
 $agora = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 $itens = @()
 try {
-    $impressoras = @(Get-Printer | Where-Object { $_.Type -eq 'Local' -and $_.Name -like $SomenteNomes })
+    $impressoras = @(Get-Printer -ErrorAction Stop | Where-Object { $_.Type -eq 'Local' -and $_.Name -like $SomenteNomes })
 } catch {
     Write-Evento 290 "falha ao listar impressoras: $_" 'Error'
     exit 1
@@ -148,8 +268,30 @@ if ($Modo -eq 'Inventario') {
 
 if ($Modo -eq 'Trocar') {
     $backup = @(Read-BackupOuSai)
-    foreach ($i in ($itens | Where-Object { $_.Decisao.Acao -eq 'trocar' })) {
+    $aTrocar = @($itens | Where-Object { $_.Decisao.Acao -eq 'trocar' })
+    # PRINTSRV fora ou contingencia ativa: nao troca nada (a troca falharia e seria revertida a cada hora)
+    $estadoCont = Read-EstadoContingencia -Caminho (Join-Path $Pasta 'estado.json')
+    $responde = Test-PortaTcp -Servidor $HostPrintsrv -Porta 631 -TimeoutMs 3000
+    $motivoAdiar = Get-MotivoAdiarTrocar -PrintsrvResponde $responde -ModoContingencia $estadoCont.Modo
+    if ($motivoAdiar -ne '') {
+        foreach ($i in $aTrocar) { $i.Acao = 'adiado'; $i.Decisao.Motivo = $motivoAdiar }
+        if ($aTrocar.Count -gt 0) { Write-Evento 201 "${motivoAdiar} ($HostPrintsrv`:631); troca adiada ($($aTrocar.Count) impressora(s))." }
+        else { Write-Log "$motivoAdiar; nada a trocar" }
+        $aTrocar = @()
+    }
+    $TrocarEstadoArq = Join-Path $Pasta 'trocar-estado.json'
+    $contTrocar = Read-EstadoTrocar -Caminho $TrocarEstadoArq
+    $agoraDt = Get-Date
+    foreach ($i in $aTrocar) {
         $p = $i.Printer; $dec = $i.Decisao; $nome = $p.Name
+        $c = if ($contTrocar.ContainsKey($nome)) { $contTrocar[$nome] } else { @{ Falhas = 0; Ultima = '' } }
+        # troca revertida 3 vezes seguidas: so uma tentativa por dia
+        if (-not (Test-PodeTentarDeNovo -Falhas $c.Falhas -Ultima $c.Ultima -Agora $agoraDt -Limite 3 -IntervaloMinutos 1440)) {
+            $i.Acao = 'adiado'; $i.Decisao.Motivo = "$($c.Falhas) trocas falharam; nova tentativa 24 h apos $($c.Ultima)"
+            Write-Log "$nome adiada: $($i.Decisao.Motivo)"
+            continue
+        }
+        $falhou = $false
         try {
             $qtd = Get-QtdTrabalhos $nome
             if (-not (Test-PodeMexer -Trabalhos $qtd)) {
@@ -159,7 +301,7 @@ if ($Modo -eq 'Trocar') {
                 continue
             }
             if (-not (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue)) {
-                Add-PrinterDriver -Name 'Microsoft IPP Class Driver'
+                Add-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction Stop
             }
             $novo = @{ Nome = $nome; Driver = $p.DriverName; Porta = $p.PortName; Ip = $dec.Ip; Fila = $dec.Fila; Data = $agora }
             $backup = @(Merge-Backup -Atual $backup -Novo $novo)
@@ -176,25 +318,30 @@ if ($Modo -eq 'Trocar') {
                 Write-Evento 201 "$nome adiada: o Windows nao conseguiu remover a impressora (provavel fila com trabalhos); nada foi criado e ela continua como estava."
             } elseif ($res -eq 'revertido') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
-                $i.Acao = 'falha'
+                $i.Acao = 'falha'; $falhou = $true
                 Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; a impressora foi recriada com o driver e a porta antigos ($($p.DriverName) em $($p.PortName))." 'Error'
             } else {
-                $i.Acao = 'ausente'
-                Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. Recriar manualmente com o driver '$($p.DriverName)' e a porta '$($p.PortName)' (dados em $BackupArq); o -Modo Desfazer nao recria impressora ausente." 'Error'
+                $i.Acao = 'ausente'; $falhou = $true
+                Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. A proxima execucao tenta recriar a partir de $BackupArq (driver '$($p.DriverName)', porta '$($p.PortName)')." 'Error'
             }
+            if ($res -eq 'ok') { $null = $contTrocar.Remove($nome) }
         } catch {
-            $i.Acao = 'falha'
+            $i.Acao = 'falha'; $falhou = $true
             Write-Evento 290 "${nome} : erro na troca: $_ (conferir se a impressora existe; backup em $BackupArq)" 'Error'
         }
+        if ($falhou) { $contTrocar[$nome] = @{ Falhas = [int]$c.Falhas + 1; Ultima = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss') } }
     }
+    try { Save-EstadoTrocar -Caminho $TrocarEstadoArq -Contadores $contTrocar } catch { Write-Log "aviso: $TrocarEstadoArq nao gravado: $_" }
     Write-Relatorio
     try {
         if (-not (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
-            $arg = "-NoProfile -ExecutionPolicy Bypass -File $Pasta\printsrv-contingencia.ps1"
+            $arg = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $Pasta 'printsrv-contingencia.ps1') + '"'
             $acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-            $gatilho = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+            # repeticao com duracao explicita: [TimeSpan]::MaxValue e recusado pelo Agendador em alguns builds
+            $gatilho = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 3650)
+            $cfg = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
             $princ = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-            Register-ScheduledTask -TaskName $TAREFA -Action $acao -Trigger $gatilho -Principal $princ | Out-Null
+            Register-ScheduledTask -TaskName $TAREFA -Action $acao -Trigger $gatilho -Principal $princ -Settings $cfg -ErrorAction Stop | Out-Null
             Write-Log "tarefa $TAREFA registrada"
         }
     } catch { Write-Log "aviso: tarefa $TAREFA nao registrada: $_" }
@@ -242,7 +389,7 @@ foreach ($b in $backup) {
             Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.Printer.PortName))." 'Error'
         } else {
             $i.Acao = 'ausente'
-            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. Recriar manualmente (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip); dados em $BackupArq); o -Modo Desfazer nao recria impressora ausente." 'Error'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. A proxima execucao tenta recriar a partir de $BackupArq (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip))." 'Error'
         }
     } catch {
         $i.Acao = 'falha'
@@ -253,7 +400,10 @@ Write-Relatorio
 try {
     # le de novo TODAS as impressoras locais (sem o filtro -SomenteNomes) antes de decidir sobre a tarefa
     $acoesAgora = @()
-    foreach ($p in @(Get-Printer | Where-Object { $_.Type -eq 'Local' })) {
+    $locais = @(Get-Printer -ErrorAction Stop | Where-Object { $_.Type -eq 'Local' })
+    # lista vazia: leitura nao confiavel (spooler parado?) -> mantem a tarefa
+    if ($locais.Count -eq 0) { $acoesAgora += 'incerta'; Write-Log "aviso: nenhuma impressora local listada; tarefa de contingencia mantida" }
+    foreach ($p in $locais) {
         $monitor = ''; $hostPorta = ''
         try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
@@ -266,7 +416,7 @@ try {
         $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa).Acao
     }
     if ((-not (Test-RestamNoPrintsrv -Acoes $acoesAgora)) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
-        Unregister-ScheduledTask -TaskName $TAREFA -Confirm:$false
+        Unregister-ScheduledTask -TaskName $TAREFA -Confirm:$false -ErrorAction Stop
         Write-Log "tarefa $TAREFA removida"
     }
 } catch { Write-Log "aviso: tarefa $TAREFA nao removida: $_" }
