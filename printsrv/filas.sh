@@ -9,20 +9,42 @@ DRY="${FILAS_DRY:-0}"
 ok=0
 falhou=0
 
+# Espera o cupsd responder ("scheduler is running").
+esperar_cups() {
+  for _ in $(seq 1 15); do
+    lpstat -r 2>/dev/null | grep -q 'scheduler is running' && return 0
+    sleep "${FILAS_ESPERA:-1}"
+  done
+  return 1
+}
+
 # Executa (ou só imprime, no modo seco). Saída de erro vai para $ERRO.
+# Se o cupsd não respondeu (está reiniciando), espera e tenta de novo.
 executar() {
   if [ "$DRY" = "1" ]; then
     echo "$*"
     return 0
   fi
-  ERRO="$("$@" 2>&1)"
+  local tentativa
+  for tentativa in 1 2 3 4 5; do
+    ERRO="$("$@" 2>&1)" && return 0
+    case "$ERRO" in *"Unable to connect to server"*) ;; *) return 1 ;; esac
+    [ "$tentativa" -lt 5 ] && esperar_cups
+  done
+  return 1
 }
 
-# URI atual da fila no CUPS (vazio se a fila não existe).
+# URI atual da fila em $ANTERIOR (vazio se a fila não existe).
+# Retorna 1 se não deu para saber (cupsd sem responder): aí não se mexe na fila.
 uri_atual() {
   local saida
-  saida="$(lpstat -v "$1" 2>/dev/null)" || return 0
-  case "$saida" in "device for $1: "*) printf '%s' "${saida#"device for $1: "}" ;; esac
+  ANTERIOR=""
+  saida="$(lpstat -v "$1" 2>&1)"
+  case "$saida" in
+    "device for $1: "*) ANTERIOR="${saida#"device for $1: "}" ;;
+    *"Invalid destination name"*|*"does not exist"*) ;;
+    *) return 1 ;;
+  esac
 }
 
 # Desfaz uma fila que falhou no meio: nunca deixa fila imprimindo sem captura.
@@ -31,14 +53,17 @@ uri_atual() {
 desfazer() {
   local fila="$1" anterior="$2"
   [ "$DRY" = "1" ] && return 0
+  esperar_cups
   if [ -z "$anterior" ]; then
     lpadmin -x "$fila" >/dev/null 2>&1 && { echo "  $fila: fila criada pela metade foi removida"; return 0; }
   else
     lpadmin -p "$fila" -v "$anterior" >/dev/null 2>&1 && { echo "  $fila: URI anterior restaurada ($anterior)"; return 0; }
   fi
-  cupsdisable "$fila" >/dev/null 2>&1
-  cupsreject "$fila" >/dev/null 2>&1
-  echo "  AVISO $fila: não consegui desfazer; fila parada e recusando trabalhos"
+  if cupsdisable "$fila" >/dev/null 2>&1 && cupsreject "$fila" >/dev/null 2>&1; then
+    echo "  AVISO $fila: não consegui desfazer; fila parada e recusando trabalhos"
+  else
+    echo "  AVISO $fila: não consegui desfazer nem parar a fila; conferir com lpstat -v $fila e lpstat -p $fila"
+  fi
 }
 
 # Remove espaços no início e no fim.
@@ -58,12 +83,8 @@ executar cupsctl --remote-any --share-printers 'ServerAlias=*' ||
   echo "AVISO: cupsctl falhou: $ERRO"
 
 # O cupsctl reinicia o cupsd: espera voltar antes do primeiro lpadmin.
-if [ "$DRY" != "1" ]; then
-  for _ in $(seq 1 15); do
-    lpstat -r >/dev/null 2>&1 && break
-    sleep "${FILAS_ESPERA:-1}"
-  done
-fi
+# Antes de cada fila também se confere (o reinício pode vir com atraso).
+[ "$DRY" != "1" ] && esperar_cups
 
 while IFS= read -r linha || [ -n "$linha" ]; do
   linha="${linha%$'\r'}"
@@ -80,7 +101,15 @@ while IFS= read -r linha || [ -n "$linha" ]; do
 
   ERRO=""
   anterior=""
-  [ "$DRY" != "1" ] && anterior="$(uri_atual "$fila")"
+  if [ "$DRY" != "1" ]; then
+    esperar_cups
+    if ! uri_atual "$fila"; then
+      echo "FALHOU $fila: não consegui consultar a fila no CUPS; nada foi alterado"
+      falhou=$((falhou + 1))
+      continue
+    fi
+    anterior="$ANTERIOR"
+  fi
   if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job; then
     echo "FALHOU $fila: lpadmin (driver/impressora): $ERRO"
     desfazer "$fila" "$anterior"

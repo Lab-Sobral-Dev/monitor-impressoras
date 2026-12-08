@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Teste do filas.sh com cupsctl/lpadmin/cupsenable/cupsaccept falsos.
+# Teste do filas.sh com cupsctl/lpadmin/lpstat/cupsenable/cupsaccept falsos.
 set -u
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 FILAS_SH="$AQUI/../filas.sh"
@@ -11,7 +11,7 @@ LOG="$TMP/chamadas.log"
 
 # Falsos: registram a chamada; lpadmin falha no -m para 192.0.2.1,
 # no captura: para 192.0.2.2 e, se existir $TMP/lpadmin_quebrado, no -x e na restauracao
-for cmd in cupsctl cupsenable cupsaccept cupsdisable cupsreject lpstat; do
+for cmd in cupsctl cupsenable cupsaccept cupsdisable cupsreject; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$cmd" "$LOG" > "$TMP/bin/$cmd"
 done
 cat > "$TMP/bin/lpadmin" <<EOS
@@ -22,6 +22,18 @@ case "\$*" in *192.0.2.1*-m*) echo "lpadmin: impressora nao responde" >&2; exit 
 case "\$*" in *-v\ captura:*192.0.2.2*) echo "lpadmin: captura falhou" >&2; exit 1;; esac
 exit 0
 EOS
+# lpstat como o CUPS real: -r diz que esta rodando; -v de fila inexistente da erro
+cat > "$TMP/bin/lpstat" <<EOS
+#!/usr/bin/env bash
+echo "lpstat \$*" >> "$LOG"
+case "\$1" in
+  -r) echo "scheduler is running" ;;
+  -v) echo "lpstat: Invalid destination name in list \"\$2\"." >&2; exit 1 ;;
+esac
+exit 0
+EOS
+cp "$TMP/bin/lpstat" "$TMP/lpstat.padrao"
+cp "$TMP/bin/lpadmin" "$TMP/lpadmin.padrao"
 chmod +x "$TMP/bin/"*
 
 cat > "$TMP/filas.conf" <<'EOS'
@@ -40,6 +52,9 @@ confere() { # descricao esperado atual
     echo "ok: $1"
   fi
 }
+rodar() { # arquivo.conf -> saida padrao do filas.sh
+  PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$1" 2>/dev/null
+}
 
 SAIDA="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/filas.conf" 2>"$TMP/err")"
 CODIGO=$?
@@ -51,14 +66,14 @@ lpadmin -p rh -v captura:ipp://192.86.221.13/ipp/print
 cupsenable rh
 cupsaccept rh"
 confere "ordem das chamadas da fila rh" "$ESPERADO_RH" "$(grep -E ' rh( |$)' "$LOG")"
+confere "espera o cupsd antes de cada fila" "lpstat -r" "$(grep -B1 '^lpstat -v rh' "$LOG" | head -n1)"
 confere "contabilidade usa captura:socket" "1" "$(grep -c -- '-p contabilidade -v captura:socket://192.86.221.20:9100' "$LOG")"
 confere "contabilidade usa PPD generico" "1" "$(grep -c -- '-p contabilidade -E -v socket://192.86.221.20:9100 -m drv:///sample.drv/generic.ppd' "$LOG")"
 ESPERADO_MORTA="lpstat -v morta
 lpadmin -p morta -E -v ipp://192.0.2.1/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job
 lpadmin -x morta"
 confere "fila morta nova e removida apos falha" "$ESPERADO_MORTA" "$(grep -- 'morta' "$LOG")"
-confere "saida avisa remocao" "1" "$(printf '%s
-' "$SAIDA" | grep -c 'morta: fila criada pela metade foi removida')"
+confere "saida avisa remocao" "1" "$(printf '%s\n' "$SAIDA" | grep -c 'morta: fila criada pela metade foi removida')"
 confere "fila morta nao e habilitada" "0" "$(grep -c -E '^cups(enable|accept) morta' "$LOG")"
 confere "ultima linha da saida" "OK 2 / FALHOU 1" "$(printf '%s\n' "$SAIDA" | tail -n1)"
 confere "mensagem FALHOU por fila" "1" "$(printf '%s\n' "$SAIDA" | grep -c '^FALHOU morta: ')"
@@ -66,36 +81,30 @@ confere "codigo de saida 1 com falha" "1" "$CODIGO"
 
 # Linha com campos faltando
 printf 'ruim;so-dois-campos\nrh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ruim.conf"
-SAIDA2="$(PATH="$TMP/bin:$PATH" bash "$FILAS_SH" "$TMP/ruim.conf" 2>/dev/null)"
-confere "linha invalida conta como falha" "OK 1 / FALHOU 1" "$(printf '%s\n' "$SAIDA2" | tail -n1)"
+confere "linha invalida conta como falha" "OK 1 / FALHOU 1" "$(rodar "$TMP/ruim.conf" | tail -n1)"
 
-printf 'rh;ipp://192.86.221.13/ipp/print;everywhere
-' > "$TMP/ok.conf"
+printf 'rh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ok.conf"
 # Espacos ao redor dos campos e comentario com indentacao
-printf '   # comentario indentado
-  rh ; ipp://192.86.221.13/ipp/print ; everywhere   
-' > "$TMP/esp.conf"
+printf '   # comentario indentado\n  rh ; ipp://192.86.221.13/ipp/print ; everywhere   \n' > "$TMP/esp.conf"
 : > "$LOG"
-SAIDA4="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/esp.conf" 2>/dev/null)"
-confere "campos com espacos sao aparados" "OK 1 / FALHOU 0" "$(printf '%s
-' "$SAIDA4" | tail -n1)"
+confere "campos com espacos sao aparados" "OK 1 / FALHOU 0" "$(rodar "$TMP/esp.conf" | tail -n1)"
 confere "fila aparada chamada como rh" "1" "$(grep -c -- '^lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o' "$LOG")"
 
-# Espera o cupsd voltar: lpstat falha 2 vezes e depois responde
+# Espera o cupsd voltar: lpstat -r diz "not running" 2 vezes e depois responde
 cat > "$TMP/bin/lpstat" <<EOS
 #!/usr/bin/env bash
-n=\$(cat "$TMP/n" 2>/dev/null || echo 0); echo \$((n+1)) > "$TMP/n"
 echo "lpstat \$*" >> "$LOG"
-[ "\$n" -ge 2 ]
+case "\$1" in -v) echo "lpstat: Invalid destination name" >&2; exit 1 ;; esac
+n=\$(cat "$TMP/n" 2>/dev/null || echo 0); echo \$((n+1)) > "$TMP/n"
+[ "\$n" -ge 2 ] && echo "scheduler is running" || echo "scheduler is not running"
 EOS
-chmod +x "$TMP/bin/lpstat"
 : > "$LOG"
-PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/ok.conf" >/dev/null 2>&1
-confere "espera o cupsd (lpstat 3x antes do lpadmin)" "3" "$(sed -n '/^lpadmin/q;p' "$LOG" | grep -c '^lpstat -r')"
+rodar "$TMP/ok.conf" >/dev/null
+confere "espera o cupsd (3x apos o cupsctl + 1 antes da fila)" "4" "$(sed -n '/^lpstat -v/q;p' "$LOG" | grep -c '^lpstat -r')"
+cp "$TMP/lpstat.padrao" "$TMP/bin/lpstat"
 
 # Sem falhas: codigo 0
-printf 'rh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ok.conf"
-PATH="$TMP/bin:$PATH" bash "$FILAS_SH" "$TMP/ok.conf" >/dev/null 2>&1
+rodar "$TMP/ok.conf" >/dev/null
 confere "codigo de saida 0 sem falhas" "0" "$?"
 
 # Modo seco: nao chama nada
@@ -105,37 +114,80 @@ confere "FILAS_DRY nao executa comandos" "0" "$(wc -l < "$LOG" | tr -d ' ')"
 confere "FILAS_DRY imprime comandos" "1" "$(printf '%s\n' "$SAIDA3" | grep -c 'lpadmin -p rh -E')"
 
 # Falha no passo da captura em fila nova: remove a fila
-printf 'semcap;ipp://192.0.2.2/ipp/print;everywhere
-' > "$TMP/semcap.conf"
+printf 'semcap;ipp://192.0.2.2/ipp/print;everywhere\n' > "$TMP/semcap.conf"
 : > "$LOG"
-PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/semcap.conf" >/dev/null 2>&1
+rodar "$TMP/semcap.conf" >/dev/null
 confere "falha na captura remove fila nova" "lpadmin -x semcap" "$(grep '^lpadmin' "$LOG" | tail -n1)"
 
 # Fila que ja existia: falha restaura a URI anterior, sem apagar
 cat > "$TMP/bin/lpstat" <<EOS
 #!/usr/bin/env bash
 echo "lpstat \$*" >> "$LOG"
-case "\$*" in "-v morta") echo "device for morta: captura:ipp://192.0.2.1/velha";; esac
+case "\$*" in
+  -r) echo "scheduler is running" ;;
+  "-v morta") echo "device for morta: captura:ipp://192.0.2.1/velha" ;;
+esac
 exit 0
 EOS
-chmod +x "$TMP/bin/lpstat"
-printf 'morta;ipp://192.0.2.1/ipp/print;everywhere
-' > "$TMP/morta.conf"
+printf 'morta;ipp://192.0.2.1/ipp/print;everywhere\n' > "$TMP/morta.conf"
 : > "$LOG"
-SAIDA5="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/morta.conf" 2>/dev/null)"
+SAIDA5="$(rodar "$TMP/morta.conf")"
 confere "fila existente volta a URI anterior" "lpadmin -p morta -v captura:ipp://192.0.2.1/velha" "$(grep '^lpadmin' "$LOG" | tail -n1)"
 confere "fila existente nao e apagada" "0" "$(grep -c '^lpadmin -x' "$LOG")"
-confere "saida avisa restauracao" "1" "$(printf '%s
-' "$SAIDA5" | grep -c 'URI anterior restaurada')"
+confere "saida avisa restauracao" "1" "$(printf '%s\n' "$SAIDA5" | grep -c 'URI anterior restaurada')"
 
 # Nem restaurar funciona: para a fila e recusa trabalhos
 touch "$TMP/lpadmin_quebrado"
 : > "$LOG"
-SAIDA6="$(PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$TMP/morta.conf" 2>/dev/null)"
+SAIDA6="$(rodar "$TMP/morta.conf")"
 confere "sem desfazer: cupsdisable e cupsreject" "cupsdisable morta
 cupsreject morta" "$(grep -E '^cups(disable|reject)' "$LOG")"
-confere "saida avisa fila parada" "1" "$(printf '%s
-' "$SAIDA6" | grep -c 'AVISO morta')"
+confere "saida avisa fila parada" "1" "$(printf '%s\n' "$SAIDA6" | grep -c 'AVISO morta: .*fila parada')"
+
+# Nem parar a fila funciona: aviso nao mente e manda conferir
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/cupsdisable"
+SAIDA7="$(rodar "$TMP/morta.conf")"
+confere "aviso nao diz parada quando cupsdisable falha" "0" "$(printf '%s\n' "$SAIDA7" | grep -c 'fila parada')"
+confere "aviso manda conferir" "1" "$(printf '%s\n' "$SAIDA7" | grep -c 'conferir com lpstat -v morta')"
 rm -f "$TMP/lpadmin_quebrado"
+
+# cupsd reiniciando: lpstat -v sem resposta -> pula a fila sem mexer
+cat > "$TMP/bin/lpstat" <<EOS
+#!/usr/bin/env bash
+echo "lpstat \$*" >> "$LOG"
+case "\$1" in
+  -r) echo "scheduler is running" ;;
+  -v) echo "lpstat: Unable to connect to server: Bad file descriptor" >&2; exit 1 ;;
+esac
+EOS
+: > "$LOG"
+SAIDA8="$(rodar "$TMP/ok.conf")"
+confere "consulta sem resposta nao chama lpadmin" "0" "$(grep -c '^lpadmin' "$LOG")"
+confere "consulta sem resposta conta como falha" "OK 0 / FALHOU 1" "$(printf '%s\n' "$SAIDA8" | tail -n1)"
+confere "consulta sem resposta explica" "1" "$(printf '%s\n' "$SAIDA8" | grep -c 'nada foi alterado')"
+cp "$TMP/lpstat.padrao" "$TMP/bin/lpstat"
+
+# lpadmin sem conexao na 1a tentativa (cupsd reiniciando): espera e repete
+cat > "$TMP/bin/lpadmin" <<EOS
+#!/usr/bin/env bash
+echo "lpadmin \$*" >> "$LOG"
+if [ ! -e "$TMP/ja_falhou" ]; then
+  touch "$TMP/ja_falhou"
+  echo "lpadmin: Unable to connect to server: Bad file descriptor" >&2; exit 1
+fi
+exit 0
+EOS
+: > "$LOG"
+SAIDA9="$(rodar "$TMP/ok.conf")"
+confere "repete lpadmin apos falha de conexao" "OK 1 / FALHOU 0" "$(printf '%s\n' "$SAIDA9" | tail -n1)"
+confere "primeiro lpadmin chamado 2x" "2" "$(grep -c '^lpadmin -p rh -E' "$LOG")"
+confere "espera o cupsd entre as tentativas" "lpstat -r" "$(grep -A1 '^lpadmin -p rh -E' "$LOG" | sed -n 2p)"
+confere "nao remove a fila na repeticao" "0" "$(grep -c '^lpadmin -x' "$LOG")"
+
+# Erro que nao e de conexao: nao repete
+cp "$TMP/lpadmin.padrao" "$TMP/bin/lpadmin"
+: > "$LOG"
+rodar "$TMP/morta.conf" >/dev/null
+confere "erro da impressora nao e repetido" "1" "$(grep -c '^lpadmin -p morta -E' "$LOG")"
 
 [ "$FALHAS" -eq 0 ] && echo "TODOS OK" || { echo "$FALHAS falha(s)"; exit 1; }
