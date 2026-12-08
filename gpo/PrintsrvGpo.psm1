@@ -2,6 +2,8 @@
 # Nao chama nada do sistema; o DNS entra apenas pelo parametro -Resolver.
 
 $PRINTSRV_BASE = 'http://192.86.221.216:631/printers/'
+# Portas instaladas pelo fabricante ou descobertas na rede: o IP vem de Get-EnderecoDaPorta.
+$MONITORES_FABRICANTE = @('Canon MFNP Port', 'EpsonNet Print Port', 'WSD Port Monitor')
 
 function Import-PrintsrvMapa {
     param([Parameter(Mandatory)][string]$Caminho)
@@ -41,13 +43,22 @@ function Get-DecisaoImpressora {
         [string]$Monitor,
         [string]$HostPorta,
         [Parameter(Mandatory)][hashtable]$Mapa,
-        [scriptblock]$Resolver = { param($n) Resolve-HostIPv4 $n }
+        [scriptblock]$Resolver = { param($n) Resolve-HostIPv4 $n },
+        [string]$Driver = '',
+        # Portas de fabricante/WSD: por que o IP nao foi confirmado (Get-EnderecoDaPorta). Vazio = sem problema.
+        [string]$MotivoEndereco = ''
     )
     $d = @{ Acao = ''; Motivo = ''; Ip = ''; Fila = ''; UrlPrintsrv = ''; UrlDireta = '' }
 
     # '<nome> (Copiar 1)' / '(Copy 1)': o Windows cria quando ja existe uma impressora com o nome. Nao mexe; aparece no inventario.
     if ($Nome -match ' \((Copiar|Copy) \d+\)$') {
         $d.Acao = 'ignorar'; $d.Motivo = 'copia duplicada'
+        return $d
+    }
+
+    # Fax nunca vai para o PRINTSRV: o envio de fax sairia impresso.
+    if (Test-ImpressoraFax -Nome $Nome -Driver $Driver) {
+        $d.Acao = 'ignorar'; $d.Motivo = 'fax'
         return $d
     }
 
@@ -75,13 +86,15 @@ function Get-DecisaoImpressora {
         return $d
     }
 
-    if ($Monitor -ne 'TCPMON.DLL' -and $Monitor -ne 'Standard TCP/IP Port') {
+    $ip = $HostPorta
+    if ($MONITORES_FABRICANTE -contains $Monitor) {
+        # IP lido do registro/dispositivo (Get-EnderecoDaPorta): sem DNS; sem IP confirmado nao troca.
+        if ($MotivoEndereco -ne '') { $d.Acao = 'ignorar'; $d.Motivo = $MotivoEndereco; return $d }
+        if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { $d.Acao = 'ignorar'; $d.Motivo = 'ip da porta nao encontrado'; return $d }
+    } elseif ($Monitor -ne 'TCPMON.DLL' -and $Monitor -ne 'Standard TCP/IP Port') {
         $d.Acao = 'ignorar'; $d.Motivo = "monitor de porta nao suportado: $Monitor"
         return $d
-    }
-
-    $ip = $HostPorta
-    if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
+    } elseif ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
         $ip = & $Resolver $HostPorta | Select-Object -First 1
         if (-not $ip) {
             $d.Acao = 'ignorar'; $d.Motivo = "host nao resolve: $HostPorta"
@@ -560,4 +573,95 @@ function Get-QtdTrabalhosNoPc {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop | Where-Object { Test-TrabalhoNoPc $_ }).Count } catch { return -1 }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE
+function Test-ImpressoraFax {
+    # Nome ou driver com a palavra 'fax' (ex.: 'Canon Generic FAX Driver (FAX)', 'PC-FAX').
+    param([string]$Nome, [string]$Driver)
+    return (([string]$Nome -match '(?i)\bfax\b') -or ([string]$Driver -match '(?i)\bfax\b'))
+}
+
+function ConvertFrom-EnderecoMfnp {
+    # TargetAddress da porta Canon MFNP (DWORD, bytes na ordem da rede) -> '192.86.221.130'. Invalido: ''.
+    param($Valor)
+    try { $n = [int64]$Valor } catch { return '' }
+    if ($n -eq 0) { return '' }
+    $u = [uint32]($n -band 0xFFFFFFFFL)
+    return ([BitConverter]::GetBytes($u) -join '.')
+}
+
+function Test-MacIgual {
+    param([string]$A, [string]$B)
+    $x = ([string]$A -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    $y = ([string]$B -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    return ($x.Length -eq 12 -and $x -eq $y)
+}
+
+function Get-RegistroPorta {
+    # Valores da porta no registro do monitor (Canon MFNP / EpsonNet). Ausente: $null.
+    param([string]$Monitor, [string]$PortaNome)
+    $b = [string][char]92
+    $chave = 'HKLM:' + $b + 'SYSTEM' + $b + 'CurrentControlSet' + $b + 'Control' + $b + 'Print' + $b + 'Monitors' + $b + $Monitor + $b + 'Ports' + $b + $PortaNome
+    return (Get-ItemProperty -LiteralPath $chave -ErrorAction SilentlyContinue)
+}
+
+function Get-MacNoIp {
+    # MAC de quem responde hoje no IP (ping + tabela de vizinhos). Nao respondeu: ''.
+    param([string]$Ip)
+    try { [void](Test-Connection -ComputerName $Ip -Count 1 -Quiet -ErrorAction SilentlyContinue) } catch { }
+    $v = Get-NetNeighbor -IPAddress $Ip -ErrorAction SilentlyContinue |
+        Where-Object { $_.State -notin 'Unreachable', 'Incomplete' -and $_.LinkLayerAddress -match '[1-9A-Fa-f]' } |
+        Select-Object -First 1
+    if ($v) { return [string]$v.LinkLayerAddress }
+    return ''
+}
+
+function Get-IpWsdDaImpressora {
+    # IPv4 do dispositivo WSD da impressora, so se o dispositivo estiver presente agora (status OK). Senao: ''.
+    param([string]$NomeImpressora)
+    $b = [string][char]92
+    $pnp = 'HKLM:' + $b + 'SYSTEM' + $b + 'CurrentControlSet' + $b + 'Control' + $b + 'Print' + $b + 'Printers' + $b + $NomeImpressora + $b + 'PnPData'
+    try {
+        $raw = (Get-ItemProperty -LiteralPath $pnp -ErrorAction Stop).DeviceContainerId
+        if (-not $raw) { return '' }
+        $cont = '{' + ([string](New-Object Guid (, [byte[]]$raw))) + '}'
+        foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -like ('SWD' + $b + 'DAFWSDPROVIDER' + $b + '*') -and $_.Status -eq 'OK' })) {
+            $c = [string](Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_ContainerId' -ErrorAction SilentlyContinue).Data
+            if ($c -ne $cont) { continue }
+            $ips = @((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{656A3BB3-ECC0-43FD-8477-4AE0404A96CD} 12297' -ErrorAction SilentlyContinue).Data)
+            foreach ($ip in $ips) { if ([string]$ip -match '^\d{1,3}(\.\d{1,3}){3}$') { return [string]$ip } }
+        }
+    } catch { }
+    return ''
+}
+
+function Get-EnderecoDaPorta {
+    # Endereco do equipamento por tras da porta. Devolve @{ Host; Motivo }.
+    #  TCP/IP: o endereco da porta (pode ser nome; Get-DecisaoImpressora resolve).
+    #  Canon MFNP / EpsonNet: IP guardado no registro; se o IP esta no mapa, confere o MAC de quem responde hoje
+    #   (a porta acompanha o equipamento pelo MAC e o IP guardado pode estar velho).
+    #  WSD: IP do dispositivo descoberto na rede, so se ele estiver presente agora.
+    param([string]$NomeImpressora, [string]$PortaNome, [string]$Monitor, [string]$HostTcp = '', [string[]]$IpsDoMapa = @())
+    $r = @{ Host = ''; Motivo = '' }
+    if ($Monitor -eq 'TCPMON.DLL' -or $Monitor -eq 'Standard TCP/IP Port') { $r.Host = $HostTcp; return $r }
+    if ($MONITORES_FABRICANTE -notcontains $Monitor) { return $r }
+    if ($Monitor -eq 'WSD Port Monitor') {
+        $ip = Get-IpWsdDaImpressora -NomeImpressora $NomeImpressora
+        if ($ip) { $r.Host = $ip } else { $r.Motivo = 'dispositivo WSD fora da rede agora' }
+        return $r
+    }
+    $reg = Get-RegistroPorta -Monitor $Monitor -PortaNome $PortaNome
+    $ip = ''; $mac = ''
+    if ($reg) {
+        if ($Monitor -eq 'Canon MFNP Port') { $ip = ConvertFrom-EnderecoMfnp $reg.TargetAddress; $mac = [string]$reg.TargetMAC }
+        else { $ip = [string]$reg.IpAddress; $mac = [string]$reg.MacAddress }
+    }
+    if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { $r.Motivo = 'ip da porta nao encontrado'; return $r }
+    if ($IpsDoMapa -contains $ip -and ($mac -replace '[^0-9A-Fa-f]', '').Length -eq 12) {
+        $atual = Get-MacNoIp -Ip $ip
+        if (-not $atual) { $r.Motivo = "equipamento nao respondeu em $ip; ip da porta nao confirmado"; return $r }
+        if (-not (Test-MacIgual $atual $mac)) { $r.Motivo = "ip $ip guardado na porta agora e de outro equipamento"; return $r }
+    }
+    $r.Host = $ip
+    return $r
+}
+
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

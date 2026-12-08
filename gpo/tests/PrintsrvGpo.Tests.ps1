@@ -57,12 +57,43 @@ Describe 'Get-DecisaoImpressora' {
     It 'ignora fila desconhecida no PRINTSRV' {
         (Decidir 'Internet Port' '' 'http://192.86.221.216:631/printers/xyz').Acao | Should Be 'ignorar'
     }
-    foreach ($m in 'WSD Port Monitor', 'Canon MFNP Port', 'EpsonNet Print Port', 'Local Monitor') {
-        It "ignora monitor $m" {
-            $d = Decidir $m '' 'x'
-            $d.Acao | Should Be 'ignorar'
-            $d.Motivo | Should Match $m
+    It 'ignora monitor Local Monitor' {
+        $d = Decidir 'Local Monitor' '' 'x'
+        $d.Acao | Should Be 'ignorar'
+        $d.Motivo | Should Match 'Local Monitor'
+    }
+    foreach ($m in 'WSD Port Monitor', 'Canon MFNP Port', 'EpsonNet Print Port') {
+        It "troca $m com o IP lido da porta" {
+            $d = Decidir $m '192.86.221.130' 'x'
+            $d.Acao | Should Be 'trocar'
+            $d.Fila | Should Be 'ti-marketing'
+            $d.Ip | Should Be '192.86.221.130'
         }
+        It "ignora $m sem IP lido da porta (sem consultar o DNS)" {
+            $d = Decidir $m 'c00000F31EB7' 'x'
+            $d.Acao | Should Be 'ignorar'
+            $d.Motivo | Should Be 'ip da porta nao encontrado'
+        }
+        It "ignora $m fora do mapa" {
+            (Decidir $m '192.86.221.92' 'x').Motivo | Should Be 'ip fora do mapa'
+        }
+    }
+    It 'usa o motivo da leitura da porta quando o IP nao foi confirmado' {
+        $d = Get-DecisaoImpressora -Nome 'X' -Porta 'CNMFNP_1' -Monitor 'Canon MFNP Port' -HostPorta '' -Mapa $mapaReal -MotivoEndereco 'equipamento nao respondeu'
+        $d.Acao | Should Be 'ignorar'
+        $d.Motivo | Should Be 'equipamento nao respondeu'
+    }
+    It 'ignora fax pelo driver, mesmo em TCP/IP no mapa' {
+        $d = Get-DecisaoImpressora -Nome 'Canon MF650C Series' -Driver 'Canon Generic FAX Driver (FAX)' -Porta '192.86.221.130' -Monitor 'TCPMON.DLL' -HostPorta '192.86.221.130' -Mapa $mapaReal
+        $d.Acao | Should Be 'ignorar'
+        $d.Motivo | Should Be 'fax'
+    }
+    It 'ignora fax pelo nome' {
+        (Get-DecisaoImpressora -Nome 'EPSON WF-C5810 Series (FAX)' -Driver 'Outro' -Porta 'x' -Monitor 'EpsonNet Print Port' -HostPorta '192.86.221.8' -Mapa $mapaReal).Motivo | Should Be 'fax'
+        (Get-DecisaoImpressora -Nome 'Envio PC-FAX' -Porta 'x' -Monitor 'TCPMON.DLL' -HostPorta '192.86.221.13' -Mapa $mapaReal).Motivo | Should Be 'fax'
+    }
+    It 'nao confunde palavra que contem fax' {
+        (Get-DecisaoImpressora -Nome 'Fairfax' -Driver 'Faxineira' -Porta 'x' -Monitor 'TCPMON.DLL' -HostPorta '192.86.221.13' -Mapa $mapaReal).Acao | Should Be 'trocar'
     }
     It 'contabilidade troca sem URL direta' {
         $d = Decidir 'TCPMON.DLL' '192.86.221.20' '192.86.221.20'
@@ -709,5 +740,93 @@ Describe 'Test-PortaPodeSerGerenciada' {
     It 'porta TCP/IP ou vazia nao e gerenciada' {
         Test-PortaPodeSerGerenciada '192.86.221.13' | Should Be $false
         Test-PortaPodeSerGerenciada '' | Should Be $false
+    }
+}
+
+Describe 'ConvertFrom-EnderecoMfnp' {
+    It 'converte o numero com sinal do registro' { ConvertFrom-EnderecoMfnp -2099423552 | Should Be '192.86.221.130' }
+    It 'converte o numero sem sinal' { ConvertFrom-EnderecoMfnp 2195543744 | Should Be '192.86.221.130' }
+    It 'converte numero positivo' { ConvertFrom-EnderecoMfnp 1675450048 | Should Be '192.86.221.99' }
+    It 'zero ou vazio da vazio' {
+        ConvertFrom-EnderecoMfnp 0 | Should Be ''
+        ConvertFrom-EnderecoMfnp $null | Should Be ''
+        ConvertFrom-EnderecoMfnp 'abc' | Should Be ''
+    }
+}
+
+Describe 'Test-MacIgual' {
+    It 'ignora separadores e maiusculas' {
+        Test-MacIgual '6C-F2-D8-1A-69-C0' '6cf2d81a69c0' | Should Be $true
+        Test-MacIgual 'A4D73C7800A1' 'a4:d7:3c:78:00:a1' | Should Be $true
+    }
+    It 'diferentes ou vazios nao conferem' {
+        Test-MacIgual '6C-F2-D8-1A-69-C0' '6C-F2-D8-1A-C6-7E' | Should Be $false
+        Test-MacIgual '' '' | Should Be $false
+        Test-MacIgual '6C-F2-D8-1A-69-C0' $null | Should Be $false
+    }
+}
+
+Describe 'Get-EnderecoDaPorta' {
+    $ips = @('192.86.221.130', '192.86.221.99')
+    It 'TCP/IP usa o endereco da porta' {
+        (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'p' -Monitor 'TCPMON.DLL' -HostTcp 'h1' -IpsDoMapa $ips).Host | Should Be 'h1'
+    }
+    It 'Internet Port e outros nao tem endereco' {
+        $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'p' -Monitor 'Local Monitor' -HostTcp 'h1' -IpsDoMapa $ips
+        $e.Host | Should Be ''
+        $e.Motivo | Should Be ''
+    }
+    Context 'Canon MFNP' {
+        Mock Get-RegistroPorta -ModuleName PrintsrvGpo { [pscustomobject]@{ TargetAddress = -2099423552; TargetMAC = '6C-F2-D8-1A-69-C0' } }
+        It 'usa o IP quando o MAC confere' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '6C-F2-D8-1A-69-C0' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'CNMFNP_1' -Monitor 'Canon MFNP Port' -IpsDoMapa $ips
+            $e.Host | Should Be '192.86.221.130'
+            $e.Motivo | Should Be ''
+        }
+        It 'recusa quando o IP agora e de outro equipamento' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '11-22-33-44-55-66' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'CNMFNP_1' -Monitor 'Canon MFNP Port' -IpsDoMapa $ips
+            $e.Host | Should Be ''
+            $e.Motivo | Should Match 'outro equipamento'
+        }
+        It 'recusa quando o equipamento nao responde' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'CNMFNP_1' -Monitor 'Canon MFNP Port' -IpsDoMapa $ips
+            $e.Host | Should Be ''
+            $e.Motivo | Should Match 'nao respondeu'
+        }
+        It 'IP fora do mapa nao precisa confirmar MAC' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { throw 'nao devia chamar' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'CNMFNP_1' -Monitor 'Canon MFNP Port' -IpsDoMapa @('192.86.221.13')
+            $e.Host | Should Be '192.86.221.130'
+        }
+    }
+    Context 'EpsonNet' {
+        Mock Get-RegistroPorta -ModuleName PrintsrvGpo { [pscustomobject]@{ IpAddress = '192.86.221.99'; MacAddress = '6CF2D81AC67E' } }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { '6C-F2-D8-1A-C6-7E' }
+        It 'le IP e MAC do registro' {
+            (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'EP1' -Monitor 'EpsonNet Print Port' -IpsDoMapa $ips).Host | Should Be '192.86.221.99'
+        }
+    }
+    Context 'porta sem registro' {
+        Mock Get-RegistroPorta -ModuleName PrintsrvGpo { $null }
+        It 'devolve motivo' {
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'CNMFNP_1' -Monitor 'Canon MFNP Port' -IpsDoMapa $ips
+            $e.Host | Should Be ''
+            $e.Motivo | Should Be 'ip da porta nao encontrado'
+        }
+    }
+    Context 'WSD' {
+        It 'usa o IP do dispositivo presente' {
+            Mock Get-IpWsdDaImpressora -ModuleName PrintsrvGpo { '192.86.221.99' }
+            (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'WSD-1' -Monitor 'WSD Port Monitor' -IpsDoMapa $ips).Host | Should Be '192.86.221.99'
+        }
+        It 'dispositivo ausente: motivo' {
+            Mock Get-IpWsdDaImpressora -ModuleName PrintsrvGpo { '' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'WSD-1' -Monitor 'WSD Port Monitor' -IpsDoMapa $ips
+            $e.Host | Should Be ''
+            $e.Motivo | Should Match 'WSD'
+        }
     }
 }

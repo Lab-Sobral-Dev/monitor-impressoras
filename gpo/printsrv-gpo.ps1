@@ -229,14 +229,19 @@ try {
     Write-Evento 290 "falha ao listar impressoras: $_" 'Error'
     exit 1
 }
+$ipsDoMapa = @($mapa.Keys)
 foreach ($p in $impressoras) {
-    $monitor = ''; $hostPorta = ''
+    $monitor = ''; $hostPorta = ''; $motivoEndereco = ''
     try {
         $porta = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
         $monitor = [string]$porta.PortMonitor
-        $hostPorta = [string]$porta.PrinterHostAddress
+        # TCP/IP: endereco da porta. Canon MFNP / EpsonNet / WSD: IP do registro ou do dispositivo, confirmado.
+        $end = Get-EnderecoDaPorta -NomeImpressora $p.Name -PortaNome $p.PortName -Monitor $monitor `
+            -HostTcp ([string]$porta.PrinterHostAddress) -IpsDoMapa $ipsDoMapa
+        $hostPorta = [string]$end.Host; $motivoEndereco = [string]$end.Motivo
     } catch { if (Test-PortaPodeSerGerenciada $p.PortName) { Write-Log "aviso: porta de $($p.Name) ilegivel: $_" } }
-    $dec = Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa
+    $dec = Get-DecisaoImpressora -Nome $p.Name -Driver $p.DriverName -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta `
+        -MotivoEndereco $motivoEndereco -Mapa $mapa
     $itens += [pscustomobject]@{ Printer = $p; Monitor = $monitor; Decisao = $dec; Acao = $dec.Acao }
 }
 
