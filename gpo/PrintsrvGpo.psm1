@@ -195,6 +195,15 @@ function Get-PortaLogica {
     return @{ Porta = $PortaNome; Monitor = $Monitor; Moderno = $false }
 }
 
+function Get-PortaIppModernaDaUrl {
+    # Porta do IPP moderno ja usada por outra impressora para a URL. '' se nenhuma.
+    param([string]$Url, [string]$Exceto = '')
+    foreach ($p in @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $Exceto -and $_.PortName -like 'WSD-*' })) {
+        if ((Get-UrlIppModerno -PortaNome $p.PortName) -eq $Url) { return [string]$p.PortName }
+    }
+    return ''
+}
+
 function Test-IppModernoDisponivel {
     # Windows com Add-Printer -IppURL (Windows 11). Sem ele, usa a porta de internet antiga (menos opcoes no driver).
     try { return (Get-Command Add-Printer -ErrorAction Stop).Parameters.ContainsKey('IppURL') } catch { return $false }
@@ -231,7 +240,14 @@ function New-ImpressoraComoAlvo {
     param([string]$Nome, [hashtable]$Alvo, [int]$EsperaSegundos, [int]$LimitePrintuiSegundos = 60)
     try {
         if ($Alvo.Tipo -eq 'ipp' -and $Alvo.Moderno) {
-            Add-Printer -IppURL $Alvo.Url -Name $Nome -ErrorAction Stop
+            # O Windows cria UM dispositivo IPP por fila: se outra impressora ja usa a fila pelo IPP moderno,
+            # esta compartilha a porta dela (o -IppURL de novo falha).
+            $portaExistente = Get-PortaIppModernaDaUrl -Url $Alvo.Url -Exceto $Nome
+            if ($portaExistente) {
+                Add-Printer -Name $Nome -DriverName 'Microsoft IPP Class Driver' -PortName $portaExistente -ErrorAction Stop
+            } else {
+                Add-Printer -IppURL $Alvo.Url -Name $Nome -ErrorAction Stop
+            }
         } elseif ($Alvo.Tipo -eq 'ipp') {
             $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u /q'
             $proc = Start-Process -FilePath 'rundll32' -ArgumentList $args2 -PassThru -WindowStyle Hidden
@@ -782,4 +798,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

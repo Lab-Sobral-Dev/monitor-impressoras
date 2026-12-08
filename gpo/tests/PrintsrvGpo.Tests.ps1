@@ -997,3 +997,29 @@ Describe 'Recriacao pelo IPP moderno (com mocks)' {
         $global:M.Moderna | Should Be $false
     }
 }
+
+Describe 'Segunda impressora na mesma fila (IPP moderno)' {
+    $url = 'http://192.86.221.216:631/printers/qualidade'
+    Mock -ModuleName PrintsrvGpo Test-IppModernoDisponivel { $true }
+    Mock -ModuleName PrintsrvGpo Get-UrlIppModerno { if ($PortaNome -eq 'WSD-1') { 'http://192.86.221.216:631/printers/qualidade' } else { '' } }
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:S.B = $null }
+    Mock -ModuleName PrintsrvGpo Start-Process { [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Add-Printer { if ($PortName -eq 'WSD-1') { $global:S.B = 'WSD-1' } }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        $l = @([pscustomobject]@{ Name = 'A'; PortName = 'WSD-1'; DriverName = 'Microsoft IPP Class Driver' })
+        if ($global:S.B) { $l += [pscustomobject]@{ Name = 'B'; PortName = $global:S.B; DriverName = 'Microsoft IPP Class Driver' } }
+        if ($Name) { return @($l | Where-Object { $_.Name -eq $Name }) | Select-Object -First 1 }
+        return $l
+    }
+    It 'acha a porta moderna ja usada pela fila' {
+        $global:S = @{ B = $null }
+        Get-PortaIppModernaDaUrl -Url $url -Exceto 'B' | Should Be 'WSD-1'
+        Get-PortaIppModernaDaUrl -Url $url -Exceto 'A' | Should Be ''
+    }
+    It 'cria a segunda compartilhando a porta, sem -IppURL' {
+        $global:S = @{ B = $null }
+        InModuleScope PrintsrvGpo { New-ImpressoraComoAlvo -Nome 'B' -Alvo @{ Tipo = 'ipp'; Url = 'http://192.86.221.216:631/printers/qualidade'; Moderno = $true } -EsperaSegundos 1 } | Should Be $true
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1 -ParameterFilter { $PortName -eq 'WSD-1' -and $DriverName -eq 'Microsoft IPP Class Driver' }
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0 -ParameterFilter { $IppURL }
+    }
+}
