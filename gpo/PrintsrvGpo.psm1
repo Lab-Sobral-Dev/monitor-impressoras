@@ -614,22 +614,71 @@ function Get-MacNoIp {
     return ''
 }
 
-function Get-IpWsdDaImpressora {
-    # IPv4 do dispositivo WSD da impressora, so se o dispositivo estiver presente agora (status OK). Senao: ''.
+function Get-CandidatosMac {
+    # MACs (ou o final deles) que aparecem em nomes/identificadores do dispositivo WSD.
+    #  12 hex seguidos ('_542368CBA633', fim do UUID '...-6CF2D81AC67E') ou com separador ('a4-d7-3c-78-00-a1');
+    #  so o final, entre parenteses, como o Windows poe no nome: '(1a:69:c0)'.
+    param([string[]]$Textos)
+    $saida = @()
+    foreach ($t in @($Textos | Where-Object { $_ })) {
+        $t = [string]$t
+        foreach ($m in [regex]::Matches($t, '(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])|(?<![0-9A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])')) {
+            $saida += ($m.Value -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+        }
+        foreach ($m in [regex]::Matches($t, '\(([0-9A-Fa-f]{2})[:-]([0-9A-Fa-f]{2})[:-]([0-9A-Fa-f]{2})\)')) {
+            $saida += ($m.Groups[1].Value + $m.Groups[2].Value + $m.Groups[3].Value).ToUpperInvariant()
+        }
+    }
+    return @($saida | Where-Object { $_ -notmatch '^0+$' } | Select-Object -Unique)
+}
+
+function Test-MacNosCandidatos {
+    # $true se o MAC (de quem responde no IP) e um dos candidatos: igual (12) ou termina com ele (6).
+    param([string]$Mac, [string[]]$Candidatos)
+    $m = ([string]$Mac -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    if ($m.Length -ne 12 -or $m -match '^0+$') { return $false }
+    foreach ($c in @($Candidatos | Where-Object { $_ })) {
+        if (($c.Length -eq 12 -and $m -eq $c) -or ($c.Length -eq 6 -and $m.EndsWith($c))) { return $true }
+    }
+    return $false
+}
+
+function Get-DispositivosWsd {
+    # Dispositivos WSD (DAFWSDProvider) do mesmo aparelho da impressora: @{ Status; Ips (IPv4); Textos (nome e identificadores) }.
     param([string]$NomeImpressora)
     $b = [string][char]92
     $pnp = 'HKLM:' + $b + 'SYSTEM' + $b + 'CurrentControlSet' + $b + 'Control' + $b + 'Print' + $b + 'Printers' + $b + $NomeImpressora + $b + 'PnPData'
+    $saida = @()
     try {
         $raw = (Get-ItemProperty -LiteralPath $pnp -ErrorAction Stop).DeviceContainerId
-        if (-not $raw) { return '' }
+        if (-not $raw) { return @() }
         $cont = '{' + ([string](New-Object Guid (, [byte[]]$raw))) + '}'
-        foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -like ('SWD' + $b + 'DAFWSDPROVIDER' + $b + '*') -and $_.Status -eq 'OK' })) {
+        foreach ($d in @(Get-PnpDevice -ErrorAction Stop | Where-Object { $_.InstanceId -like ('SWD' + $b + 'DAFWSDPROVIDER' + $b + '*') })) {
             $c = [string](Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_ContainerId' -ErrorAction SilentlyContinue).Data
             if ($c -ne $cont) { continue }
-            $ips = @((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{656A3BB3-ECC0-43FD-8477-4AE0404A96CD} 12297' -ErrorAction SilentlyContinue).Data)
-            foreach ($ip in $ips) { if ([string]$ip -match '^\d{1,3}(\.\d{1,3}){3}$') { return [string]$ip } }
+            $ips = @(@((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{656A3BB3-ECC0-43FD-8477-4AE0404A96CD} 12297' -ErrorAction SilentlyContinue).Data) |
+                ForEach-Object { [string]$_ } | Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' })
+            $saida += @{ Status = [string]$d.Status; Ips = $ips; Textos = @([string]$d.FriendlyName, [string]$d.InstanceId, $cont) }
         }
     } catch { }
+    return $saida
+}
+
+function Get-IpWsdDaImpressora {
+    # IPv4 do aparelho WSD da impressora.
+    #  Dispositivo presente (status OK): o IP dele.
+    #  Ausente para o Windows (acontece com o aparelho ligado): o ultimo IP conhecido, SO se o MAC de quem responde
+    #  nesse IP bater com o MAC que aparece no nome/identificador do dispositivo ou no nome da impressora.
+    #  Sem confirmacao: ''.
+    param([string]$NomeImpressora)
+    $disp = @(Get-DispositivosWsd -NomeImpressora $NomeImpressora)
+    foreach ($d in $disp) { if ($d.Status -eq 'OK' -and @($d.Ips).Count -gt 0) { return [string]@($d.Ips)[0] } }
+    $cands = @(Get-CandidatosMac (@($NomeImpressora) + @($disp | ForEach-Object { $_.Textos })))
+    if ($cands.Count -eq 0) { return '' }
+    foreach ($ip in @($disp | ForEach-Object { $_.Ips } | Select-Object -Unique)) {
+        $mac = Get-MacNoIp -Ip $ip
+        if (Test-MacNosCandidatos -Mac $mac -Candidatos $cands) { return [string]$ip }
+    }
     return ''
 }
 
@@ -645,7 +694,7 @@ function Get-EnderecoDaPorta {
     if ($MONITORES_FABRICANTE -notcontains $Monitor) { return $r }
     if ($Monitor -eq 'WSD Port Monitor') {
         $ip = Get-IpWsdDaImpressora -NomeImpressora $NomeImpressora
-        if ($ip) { $r.Host = $ip } else { $r.Motivo = 'dispositivo WSD fora da rede agora' }
+        if ($ip) { $r.Host = $ip } else { $r.Motivo = 'dispositivo WSD fora da rede agora (ip nao confirmado)' }
         return $r
     }
     $reg = Get-RegistroPorta -Monitor $Monitor -PortaNome $PortaNome
@@ -664,4 +713,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

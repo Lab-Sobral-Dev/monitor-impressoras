@@ -72,7 +72,7 @@ Aponta as impressoras dos PCs do domínio para as filas do PRINTSRV (CUPS, 192.8
 - Só são trocadas impressoras **locais** (`Type Local`) cujo equipamento está no `mapa.csv`, nestas portas:
   - **Standard TCP/IP**: IP, ou nome de host que resolve para um IP.
   - **Canon MFNP** e **EpsonNet** (instaladas pelo instalador do fabricante): o IP vem do registro da porta. Como essas portas acompanham o equipamento pelo MAC, o IP guardado pode estar velho: a troca só acontece se o MAC de quem responde hoje naquele IP for o da porta. Se não responder ou for outro equipamento, fica `ignorar` com o motivo e tenta na próxima hora.
-  - **WSD** (descoberta automática na rede): o IP vem do dispositivo descoberto, só se ele estiver presente na rede naquele momento (`dispositivo WSD fora da rede agora`).
+  - **WSD** (descoberta automática na rede): o IP vem do dispositivo descoberto. Se o Windows marca o dispositivo como ausente (acontece com o aparelho ligado), usa o último IP conhecido **só** se o MAC de quem responde nesse IP bater com o MAC que aparece no nome ou no identificador do dispositivo (ex.: `_542368CBA633`, `...-6CF2D81AC67E`, `(1a:69:c0)`). Sem essa confirmação: `dispositivo WSD fora da rede agora (ip nao confirmado)`, e tenta na próxima hora.
 - **Fax nunca é trocado** (nome ou driver com a palavra "fax"), em qualquer porta: o envio de fax sairia impresso.
 - Porta Internet (IPP) de fora do PRINTSRV, USB e outros monitores **não** são trocados. Impressoras de conexão (`\\servidor\fila`) estão fora do escopo.
 - No `Desfazer`, a impressora volta com o driver e a porta originais. Se a porta original (ex.: WSD) tiver sumido, ela é recriada como porta TCP/IP com o mesmo nome e o IP do backup.

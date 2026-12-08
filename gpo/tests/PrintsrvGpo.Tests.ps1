@@ -830,3 +830,64 @@ Describe 'Get-EnderecoDaPorta' {
         }
     }
 }
+
+Describe 'Get-CandidatosMac' {
+    It 'acha MAC completo no fim do UUID e no nome' {
+        $c = Get-CandidatosMac @('URN:UUID:6D4FF0CE-6B11-11D8-8020-6CF2D81AC67E/URI:X', 'GX7000 series _542368CBA633')
+        $c -contains '6CF2D81AC67E' | Should Be $true
+        $c -contains '542368CBA633' | Should Be $true
+    }
+    It 'acha o final do MAC entre parenteses e MAC com separador' {
+        $c = Get-CandidatosMac @('Canon MF650C Series (1a:69:c0)', 'mac a4-d7-3c-78-00-a1')
+        $c -contains '1A69C0' | Should Be $true
+        $c -contains 'A4D73C7800A1' | Should Be $true
+    }
+    It 'ignora zeros e texto sem MAC' {
+        @(Get-CandidatosMac @('000000000000', 'Microsoft Print to PDF', '')).Count | Should Be 0
+    }
+}
+
+Describe 'Test-MacNosCandidatos' {
+    It 'confere MAC completo ou pelo final' {
+        Test-MacNosCandidatos '6C-F2-D8-1A-69-C0' @('6CF2D81A69C0') | Should Be $true
+        Test-MacNosCandidatos '6C-F2-D8-1A-69-C0' @('1A69C0') | Should Be $true
+    }
+    It 'nao confere MAC diferente, vazio ou zerado' {
+        Test-MacNosCandidatos '6C-F2-D8-1A-C6-7E' @('1A69C0', '6CF2D81A69C0') | Should Be $false
+        Test-MacNosCandidatos '' @('1A69C0') | Should Be $false
+        Test-MacNosCandidatos '00-00-00-00-00-00' @('000000') | Should Be $false
+        Test-MacNosCandidatos '6C-F2-D8-1A-69-C0' @() | Should Be $false
+    }
+}
+
+Describe 'Get-IpWsdDaImpressora' {
+    It 'dispositivo presente: usa o IP dele sem conferir MAC' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @(@{ Status = 'OK'; Ips = @('192.86.221.99'); Textos = @('x') }) }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { throw 'nao devia chamar' }
+        Get-IpWsdDaImpressora -NomeImpressora 'a' | Should Be '192.86.221.99'
+    }
+    It 'ausente: usa o ultimo IP se o MAC que responde bate com o nome' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @(@{ Status = 'Unknown'; Ips = @('192.86.221.130'); Textos = @('MF650C Series') }) }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { '6C-F2-D8-1A-69-C0' }
+        Get-IpWsdDaImpressora -NomeImpressora 'Canon MF650C Series (1a:69:c0)' | Should Be '192.86.221.130'
+    }
+    It 'ausente: recusa se o MAC nao bate' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @(@{ Status = 'Unknown'; Ips = @('192.86.221.130'); Textos = @('GX7000 series _542368CBA633') }) }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { '6C-F2-D8-1A-69-C0' }
+        Get-IpWsdDaImpressora -NomeImpressora 'Canon GX7000' | Should Be ''
+    }
+    It 'ausente sem MAC conhecido: recusa sem pingar' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @(@{ Status = 'Unknown'; Ips = @('192.86.221.130'); Textos = @('Impressora') }) }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { throw 'nao devia chamar' }
+        Get-IpWsdDaImpressora -NomeImpressora 'Impressora' | Should Be ''
+    }
+    It 'ausente que nao responde: recusa' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @(@{ Status = 'Unknown'; Ips = @('192.86.221.111'); Textos = @('GX7000 series _542368CBA633') }) }
+        Mock Get-MacNoIp -ModuleName PrintsrvGpo { '' }
+        Get-IpWsdDaImpressora -NomeImpressora 'Canon GX7000' | Should Be ''
+    }
+    It 'sem dispositivo: vazio' {
+        Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @() }
+        Get-IpWsdDaImpressora -NomeImpressora 'a' | Should Be ''
+    }
+}
