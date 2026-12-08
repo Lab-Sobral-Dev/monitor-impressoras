@@ -241,9 +241,11 @@ foreach ($i in $alvos) {
                     continue
                 }
             }
-        } elseif (-not (Test-PodeMexer -Trabalhos $qtd)) {
-            # volta: nunca cancela (a fila mostrada pode ser a do equipamento, com trabalhos de outras pessoas)
-            $motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'fila com trabalhos' }
+        } elseif (-not (Test-PodeMexer -Trabalhos ($qtdPc = Get-QtdTrabalhosNoPc $nome))) {
+            # volta: nunca cancela. So espera os trabalhos ainda no PC; os que o Windows mostra do
+            # equipamento (porta IPP direta) ja estao nele e imprimem mesmo com a impressora recriada.
+            $qtd = $qtdPc
+            $motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'trabalhos ainda no PC' }
             $cont.Ocupadas++
             Write-Log "$nome pendente: $motivo ($($cont.Ocupadas) passadas); tenta de novo na proxima passada"
             if (Test-DeveAvisarSemCaptura -Ocupadas $cont.Ocupadas -Aviso $cont.Aviso -Agora $agoraDt) {
@@ -252,6 +254,9 @@ foreach ($i in $alvos) {
             }
             $pendentesAgora += $nome; $contadores[$nome] = $cont
             continue
+        }
+        if ($idEvento -eq 401 -and $qtd -gt 0) {
+            Write-Log "$nome : a fila do equipamento mostra $qtd trabalho(s); ignorados na volta (ja estao no equipamento)"
         }
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `

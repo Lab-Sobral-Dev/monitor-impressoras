@@ -530,4 +530,20 @@ function Get-QtdTrabalhos {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE
+function Test-TrabalhoNoPc {
+    # Numa porta de internet (IPP) o Windows lista tambem a fila remota (do equipamento ou do PRINTSRV),
+    # com trabalhos de outras pessoas. Esses chegam sem tipo de dados e sem data de envio; um trabalho
+    # que ainda esta no spooler deste PC sempre tem os dois.
+    param($Job)
+    if (-not [string]::IsNullOrWhiteSpace([string]$Job.Datatype)) { return $true }
+    $t = $Job.SubmittedTime
+    return (($t -is [datetime]) -and $t -gt [datetime]::MinValue)
+}
+
+function Get-QtdTrabalhosNoPc {
+    # So os trabalhos ainda no spooler deste PC (ver Test-TrabalhoNoPc). -1 = fila ilegivel.
+    param([string]$Nome)
+    try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop | Where-Object { Test-TrabalhoNoPc $_ }).Count } catch { return -1 }
+}
+
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE

@@ -361,10 +361,11 @@ foreach ($b in $backup) {
         continue
     }
     try {
-        $qtd = Get-QtdTrabalhos $nome
+        # porta IPP: o Windows lista tambem a fila remota (PRINTSRV ou equipamento); so os trabalhos no PC impedem
+        $qtd = Get-QtdTrabalhosNoPc $nome
         if (-not (Test-PodeMexer -Trabalhos $qtd)) {
             $i.Acao = 'adiado'
-            $i.Decisao.Motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'fila com trabalhos' }
+            $i.Decisao.Motivo = if ($qtd -lt 0) { 'fila ilegivel' } else { 'trabalhos ainda no PC' }
             Write-Evento 201 "${nome} : desfazer adiado: $($i.Decisao.Motivo)."
             continue
         }

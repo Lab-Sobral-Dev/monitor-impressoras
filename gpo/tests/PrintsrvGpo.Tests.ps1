@@ -632,3 +632,41 @@ Describe 'Wait-FilaVazia' {
         Wait-FilaVazia -Nome 'ZZ' -EsperaSegundos 1 | Should Be $false
     }
 }
+
+Describe 'Test-TrabalhoNoPc' {
+    It 'trabalho do spooler do PC (tipo de dados e data de envio) conta' {
+        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = 'RAW'; SubmittedTime = (Get-Date) }) | Should Be $true
+    }
+    It 'so com data de envio tambem conta' {
+        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = ''; SubmittedTime = (Get-Date) }) | Should Be $true
+    }
+    It 'trabalho da fila do equipamento (sem tipo nem data) nao conta' {
+        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = ''; SubmittedTime = $null; DocumentName = 'document' }) | Should Be $false
+    }
+    It 'data minima nao conta' {
+        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = $null; SubmittedTime = [datetime]::MinValue }) | Should Be $false
+    }
+}
+
+Describe 'Get-QtdTrabalhosNoPc' {
+    It 'ignora os trabalhos da fila do equipamento' {
+        Mock -ModuleName PrintsrvGpo Get-PrintJob {
+            [pscustomobject]@{ Id = 5; Datatype = ''; SubmittedTime = $null }
+            [pscustomobject]@{ Id = 9; Datatype = ''; SubmittedTime = $null }
+            [pscustomobject]@{ Id = 2; Datatype = 'NT EMF 1.008'; SubmittedTime = (Get-Date) }
+        }
+        Get-QtdTrabalhosNoPc 'ZZ' | Should Be 1
+    }
+    It 'so trabalhos do equipamento: zero' {
+        Mock -ModuleName PrintsrvGpo Get-PrintJob { [pscustomobject]@{ Id = 5; Datatype = ''; SubmittedTime = $null } }
+        Get-QtdTrabalhosNoPc 'ZZ' | Should Be 0
+    }
+    It 'fila vazia: zero' {
+        Mock -ModuleName PrintsrvGpo Get-PrintJob { }
+        Get-QtdTrabalhosNoPc 'ZZ' | Should Be 0
+    }
+    It 'fila ilegivel: -1' {
+        Mock -ModuleName PrintsrvGpo Get-PrintJob { throw 'spooler fora' }
+        Get-QtdTrabalhosNoPc 'ZZ' | Should Be -1
+    }
+}
