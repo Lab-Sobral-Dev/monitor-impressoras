@@ -662,8 +662,9 @@ Describe 'Test-TrabalhoNoPc' {
     It 'trabalho do spooler do PC (tipo de dados e data de envio) conta' {
         Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = 'RAW'; SubmittedTime = (Get-Date) }) | Should Be $true
     }
-    It 'so com data de envio tambem conta' {
-        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = ''; SubmittedTime = (Get-Date) }) | Should Be $true
+    It 'trabalho do equipamento ainda ativo (com data, sem tipo) nao conta' {
+        # visto na MF650C: 13 document Error 08/12/2026 09:13:54, Datatype vazio
+        Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = ''; SubmittedTime = (Get-Date); DocumentName = 'document' }) | Should Be $false
     }
     It 'trabalho da fila do equipamento (sem tipo nem data) nao conta' {
         Test-TrabalhoNoPc ([pscustomobject]@{ Datatype = ''; SubmittedTime = $null; DocumentName = 'document' }) | Should Be $false
@@ -678,6 +679,7 @@ Describe 'Get-QtdTrabalhosNoPc' {
         Mock -ModuleName PrintsrvGpo Get-PrintJob {
             [pscustomobject]@{ Id = 5; Datatype = ''; SubmittedTime = $null }
             [pscustomobject]@{ Id = 9; Datatype = ''; SubmittedTime = $null }
+            [pscustomobject]@{ Id = 13; Datatype = ''; SubmittedTime = (Get-Date) }
             [pscustomobject]@{ Id = 2; Datatype = 'NT EMF 1.008'; SubmittedTime = (Get-Date) }
         }
         Get-QtdTrabalhosNoPc 'ZZ' | Should Be 1

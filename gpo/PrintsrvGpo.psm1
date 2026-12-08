@@ -540,12 +540,11 @@ function Get-QtdTrabalhos {
 
 function Test-TrabalhoNoPc {
     # Numa porta de internet (IPP) o Windows lista tambem a fila remota (do equipamento ou do PRINTSRV),
-    # com trabalhos de outras pessoas. Esses chegam sem tipo de dados e sem data de envio; um trabalho
-    # que ainda esta no spooler deste PC sempre tem os dois.
+    # com trabalhos de outras pessoas. Esses chegam sem tipo de dados; um trabalho que ainda esta no
+    # spooler deste PC sempre tem (RAW, NT EMF, XPS...). A data de envio NAO serve: na MF650C o trabalho
+    # remoto ainda ativo vem com data (so perde depois de impresso).
     param($Job)
-    if (-not [string]::IsNullOrWhiteSpace([string]$Job.Datatype)) { return $true }
-    $t = $Job.SubmittedTime
-    return (($t -is [datetime]) -and $t -gt [datetime]::MinValue)
+    return (-not [string]::IsNullOrWhiteSpace([string]$Job.Datatype))
 }
 
 function Get-QtdTrabalhosNoPc {
