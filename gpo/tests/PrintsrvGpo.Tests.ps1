@@ -902,6 +902,11 @@ Describe 'Get-PortaLogica' {
         $r.Monitor | Should Be 'Internet Port'
         $r.Moderno | Should Be $true
     }
+    It 'IPP moderno direto no equipamento (nao PRINTSRV) fica como WSD' {
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { 'http://192.86.221.97:631/ipp/print' }
+        $r = Get-PortaLogica -PortaNome 'WSD-9' -Monitor 'WSD Port Monitor'
+        $r.Porta | Should Be 'WSD-9'; $r.Monitor | Should Be 'WSD Port Monitor'; $r.Moderno | Should Be $false
+    }
     It 'WSD comum (sem URL IPP) fica como esta' {
         Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { '' }
         $r = Get-PortaLogica -PortaNome 'WSD-48fa' -Monitor 'WSD Port Monitor'

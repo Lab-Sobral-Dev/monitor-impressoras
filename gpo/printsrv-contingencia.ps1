@@ -263,7 +263,7 @@ foreach ($i in $alvos) {
         }
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `
-            -Alvo @{ Tipo = 'ipp'; Url = $destino; Moderno = $ippModerno } -Volta @{ Tipo = 'ipp'; Url = $i.PortaUrl; Moderno = [bool]$i.Moderno } -Reserva (Get-ReservaDoBackup $nome)
+            -Alvo @{ Tipo = 'ipp'; Url = $destino; Moderno = ($ippModerno -and $idEvento -eq 401) } -Volta @{ Tipo = 'ipp'; Url = $i.PortaUrl; Moderno = [bool]$i.Moderno } -Reserva (Get-ReservaDoBackup $nome)
         if ($res -eq 'ausente') {
             $falhou = $true
             Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($i.PortaUrl) falharam (sem entrada valida em $BackupArq). Recriar manualmente." 'Error'

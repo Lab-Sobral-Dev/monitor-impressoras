@@ -182,11 +182,15 @@ function Get-UrlIppModerno {
 }
 
 function Get-PortaLogica {
-    # Porta do IPP moderno se comporta como a 'Internet Port' antiga: devolve a URL e o monitor 'Internet Port'.
+    # Porta do IPP moderno APONTANDO PARA O PRINTSRV se comporta como a 'Internet Port' antiga (URL + monitor 'Internet Port').
+    # IPP moderno direto no equipamento (adicionado pelo usuario) segue como WSD: a troca normal cuida dela, com backup.
+    # (A contingencia cria a impressora direta pela porta antiga, reconhecida pelo nome da porta.)
     param([string]$PortaNome, [string]$Monitor)
     if ($Monitor -eq 'WSD Port Monitor') {
         $u = Get-UrlIppModerno -PortaNome $PortaNome
-        if ($u) { return @{ Porta = $u; Monitor = 'Internet Port'; Moderno = $true } }
+        if ($u -and $u.StartsWith($PRINTSRV_BASE, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return @{ Porta = $u; Monitor = 'Internet Port'; Moderno = $true }
+        }
     }
     return @{ Porta = $PortaNome; Monitor = $Monitor; Moderno = $false }
 }
