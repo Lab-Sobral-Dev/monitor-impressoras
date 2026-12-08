@@ -41,6 +41,8 @@ Notas sobre o `cupsctl` do `filas.sh`: `--share-printers` liga o Browsing do CUP
 
 Rodar o `filas.sh` de novo abre uma janela de alguns segundos por fila em que as impressões não são capturadas (entre as duas chamadas do `lpadmin`, a fila aponta direto para a impressora). Rodar fora do expediente.
 
+Se uma fila falha no meio (por exemplo, impressora desligada no `lpadmin -m`), o `filas.sh` desfaz: fila nova é removida; fila que já existia volta para a URI anterior. Se nem isso der certo, a fila fica parada e recusando trabalhos (`cupsdisable`/`cupsreject`), para nunca imprimir sem captura. Basta rodar de novo quando a impressora voltar.
+
 ## Vigia do contêiner
 
 O vigia (`vigia/instalar.sh`, via sudo) reinicia o `printserver` quando fica unhealthy ou parado (máx. 3 vezes por hora).

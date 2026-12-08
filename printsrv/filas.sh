@@ -18,6 +18,29 @@ executar() {
   ERRO="$("$@" 2>&1)"
 }
 
+# URI atual da fila no CUPS (vazio se a fila não existe).
+uri_atual() {
+  local saida
+  saida="$(lpstat -v "$1" 2>/dev/null)" || return 0
+  case "$saida" in "device for $1: "*) printf '%s' "${saida#"device for $1: "}" ;; esac
+}
+
+# Desfaz uma fila que falhou no meio: nunca deixa fila imprimindo sem captura.
+# Fila nova: apaga. Fila que já existia: volta a URI anterior.
+# Se nem isso der certo, para a fila e recusa trabalhos.
+desfazer() {
+  local fila="$1" anterior="$2"
+  [ "$DRY" = "1" ] && return 0
+  if [ -z "$anterior" ]; then
+    lpadmin -x "$fila" >/dev/null 2>&1 && { echo "  $fila: fila criada pela metade foi removida"; return 0; }
+  else
+    lpadmin -p "$fila" -v "$anterior" >/dev/null 2>&1 && { echo "  $fila: URI anterior restaurada ($anterior)"; return 0; }
+  fi
+  cupsdisable "$fila" >/dev/null 2>&1
+  cupsreject "$fila" >/dev/null 2>&1
+  echo "  AVISO $fila: não consegui desfazer; fila parada e recusando trabalhos"
+}
+
 # Remove espaços no início e no fim.
 aparar() {
   local v="$1"
@@ -56,23 +79,29 @@ while IFS= read -r linha || [ -n "$linha" ]; do
   fi
 
   ERRO=""
+  anterior=""
+  [ "$DRY" != "1" ] && anterior="$(uri_atual "$fila")"
   if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job; then
     echo "FALHOU $fila: lpadmin (driver/impressora): $ERRO"
+    desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
     continue
   fi
   if ! executar lpadmin -p "$fila" -v "captura:$uri"; then
     echo "FALHOU $fila: lpadmin (captura): $ERRO"
+    desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
     continue
   fi
   if ! executar cupsenable "$fila"; then
     echo "FALHOU $fila: cupsenable: $ERRO"
+    desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
     continue
   fi
   if ! executar cupsaccept "$fila"; then
     echo "FALHOU $fila: cupsaccept: $ERRO"
+    desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
     continue
   fi
