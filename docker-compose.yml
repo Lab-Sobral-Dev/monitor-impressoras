@@ -11,7 +11,7 @@ services:
       DATABASE_PATH: /data/banco.db
       # Quem pode liberar a marca "ver o conteúdo das impressões" (Relatórios → Auditoria) mesmo sem tê-la.
       # Não é segredo: fica aqui para valer em produção sem editar o .env do servidor.
-      IMPRESSOES_LIBERADORES: vitor.santos
+      IMPRESSOES_LIBERADORES: vsantos
     env_file:
       - backend/.env
     restart: unless-stopped
