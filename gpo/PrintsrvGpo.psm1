@@ -156,24 +156,79 @@ function Format-LinhaRelatorio {
     return (($campos | ForEach-Object { ConvertTo-CampoCsv $_ }) -join ';')
 }
 
+function Test-PortaIppModerna {
+    # $true se a porta e do IPP moderno (Add-Printer -IppURL): porta WSD com 'IPP PortId' no registro.
+    param([string]$PortaNome)
+    $b = [string][char]92
+    $k = 'HKLM:' + $b + 'SYSTEM' + $b + 'CurrentControlSet' + $b + 'Control' + $b + 'Print' + $b + 'Monitors' + $b + 'WSD Port' + $b + 'Ports' + $b + $PortaNome
+    try { return [bool]((Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'IPP PortId') } catch { return $false }
+}
+
+function Get-UrlIppModerno {
+    # URL de uma porta do IPP moderno: fica no dispositivo SWD\IPP\<Printer UUID da porta>. '' se nao for IPP moderno.
+    param([string]$PortaNome)
+    $b = [string][char]92
+    $k = 'HKLM:' + $b + 'SYSTEM' + $b + 'CurrentControlSet' + $b + 'Control' + $b + 'Print' + $b + 'Monitors' + $b + 'WSD Port' + $b + 'Ports' + $b + $PortaNome
+    try {
+        $r = Get-ItemProperty -LiteralPath $k -ErrorAction Stop
+        if (-not $r.'IPP PortId' -or -not $r.'Printer UUID') { return '' }
+        $id = 'SWD' + $b + 'IPP' + $b + [string]$r.'Printer UUID'
+        foreach ($chave in '{A35996AB-11CF-4935-8B61-A6761081ECDF} 12', '{656A3BB3-ECC0-43FD-8477-4AE0404A96CD} 4102') {
+            $v = [string](@((Get-PnpDeviceProperty -InstanceId $id -KeyName $chave -ErrorAction SilentlyContinue).Data) | Select-Object -First 1)
+            if ($v -match '^https?://') { return $v }
+        }
+    } catch { }
+    return ''
+}
+
+function Get-PortaLogica {
+    # Porta do IPP moderno se comporta como a 'Internet Port' antiga: devolve a URL e o monitor 'Internet Port'.
+    param([string]$PortaNome, [string]$Monitor)
+    if ($Monitor -eq 'WSD Port Monitor') {
+        $u = Get-UrlIppModerno -PortaNome $PortaNome
+        if ($u) { return @{ Porta = $u; Monitor = 'Internet Port'; Moderno = $true } }
+    }
+    return @{ Porta = $PortaNome; Monitor = $Monitor; Moderno = $false }
+}
+
+function Test-IppModernoDisponivel {
+    # Windows com Add-Printer -IppURL (Windows 11). Sem ele, usa a porta de internet antiga (menos opcoes no driver).
+    try { return (Get-Command Add-Printer -ErrorAction Stop).Parameters.ContainsKey('IppURL') } catch { return $false }
+}
+
+function Test-DeveAtualizarParaModerno {
+    # Impressora no PRINTSRV pela porta antiga, num Windows com IPP moderno: recriar pelo moderno (traz as opcoes do equipamento).
+    param([string]$Acao, [bool]$Moderno, [bool]$Disponivel)
+    return ($Acao -eq 'ja-no-printsrv' -and -not $Moderno -and $Disponivel)
+}
+
 function Test-ImpressoraComoAlvo {
     # $true se a impressora existe com a porta (e, para alvo 'porta', o driver) esperados.
+    #  Alvo 'ipp': Moderno $true = URL no dispositivo IPP; $false = porta de internet com a URL; ausente = qualquer um.
     param([string]$Nome, [hashtable]$Alvo)
     $p = Get-Printer -Name $Nome -ErrorAction SilentlyContinue
     if (-not $p) { return $false }
-    if ($Alvo.Tipo -eq 'ipp') { return ($p.PortName -eq $Alvo.Url) }
+    if ($Alvo.Tipo -eq 'ipp') {
+        $antiga = ($p.PortName -eq $Alvo.Url)
+        if ($Alvo.ContainsKey('Moderno') -and -not $Alvo.Moderno) { return $antiga }
+        $moderna = ((Get-UrlIppModerno -PortaNome $p.PortName) -eq $Alvo.Url)
+        if ($Alvo.ContainsKey('Moderno') -and $Alvo.Moderno) { return $moderna }
+        return ($antiga -or $moderna)
+    }
     return ($p.PortName -eq $Alvo.Porta -and $p.DriverName -eq $Alvo.Driver)
 }
 
 function New-ImpressoraComoAlvo {
     # Cria a impressora conforme o alvo e espera ela aparecer.
-    #  Tipo 'ipp'  : printui /if com o driver IPP Class apontando para $Alvo.Url
+    #  Tipo 'ipp'  : IPP moderno (Add-Printer -IppURL) se $Alvo.Moderno; senao printui /if com o driver IPP Class (porta de internet)
     #  Tipo 'porta': Add-Printer com $Alvo.Driver e $Alvo.Porta (cria a porta TCP/IP com $Alvo.Ip se faltar)
     #  /q: printui sem janela de erro (como SYSTEM, uma janela na sessao 0 travaria para sempre).
     #  printui que passa de $LimitePrintuiSegundos (URL que nao responde) e encerrado.
     param([string]$Nome, [hashtable]$Alvo, [int]$EsperaSegundos, [int]$LimitePrintuiSegundos = 60)
     try {
-        if ($Alvo.Tipo -eq 'ipp') {
+        if ($Alvo.Tipo -eq 'ipp' -and $Alvo.Moderno) {
+            Add-Printer -IppURL $Alvo.Url -Name $Nome -ErrorAction Stop
+        } elseif ($Alvo.Tipo -eq 'ipp') {
             $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u /q'
             $proc = Start-Process -FilePath 'rundll32' -ArgumentList $args2 -PassThru -WindowStyle Hidden
             $limite = (Get-Date).AddSeconds($LimitePrintuiSegundos)
@@ -372,7 +427,7 @@ function Invoke-RecriarImpressora {
         [int]$EsperaSegundos = 15
     )
     return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
-        -Alvo @{ Tipo = 'ipp'; Url = $Url } `
+        -Alvo @{ Tipo = 'ipp'; Url = $Url; Moderno = (Test-IppModernoDisponivel) } `
         -Volta @{ Tipo = 'porta'; Driver = $DriverAntigo; Porta = $PortaAntiga; Ip = $IpAntigo }
 }
 
@@ -388,7 +443,15 @@ function Invoke-DesfazerImpressora {
     )
     return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
         -Alvo @{ Tipo = 'porta'; Driver = $Driver; Porta = $Porta; Ip = $Ip } `
-        -Volta @{ Tipo = 'ipp'; Url = $UrlAtual }
+        -Volta @{ Tipo = 'ipp'; Url = $UrlAtual; Moderno = (Test-IppModernoDisponivel) }
+}
+
+function Invoke-AtualizarParaModerno {
+    # Recria pelo IPP moderno a impressora que esta no PRINTSRV pela porta de internet antiga. Se falhar, volta a antiga.
+    param([Parameter(Mandatory)][string]$Nome, [Parameter(Mandatory)][string]$Url, [int]$EsperaSegundos = 20)
+    return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
+        -Alvo @{ Tipo = 'ipp'; Url = $Url; Moderno = $true } `
+        -Volta @{ Tipo = 'ipp'; Url = $Url; Moderno = $false }
 }
 
 function Test-RestamNoPrintsrv {
@@ -554,8 +617,10 @@ function Get-QtdTrabalhos {
 function Test-PortaPodeSerGerenciada {
     # Impressora no PRINTSRV ou em contingencia sempre tem porta de internet ('http://...'). Porta ilegivel com
     # outro nome (ex.: WSD-... de impressora cujo dispositivo sumiu) nunca e nossa: nem aviso, nem 'incerta'.
+    # Porta do IPP moderno (WSD-... com 'IPP PortId') tambem e nossa.
     param([string]$Porta)
-    return ([string]$Porta).StartsWith('http', [System.StringComparison]::OrdinalIgnoreCase)
+    if (([string]$Porta).StartsWith('http', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    return (Test-PortaIppModerna -PortaNome $Porta)
 }
 
 function Test-TrabalhoNoPc {
@@ -713,4 +778,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

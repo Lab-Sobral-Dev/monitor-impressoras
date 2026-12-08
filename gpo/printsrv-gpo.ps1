@@ -230,19 +230,26 @@ try {
     exit 1
 }
 $ipsDoMapa = @($mapa.Keys)
+$ippModerno = Test-IppModernoDisponivel
 foreach ($p in $impressoras) {
-    $monitor = ''; $hostPorta = ''; $motivoEndereco = ''
+    $monitor = ''; $hostPorta = ''; $motivoEndereco = ''; $portaUrl = $p.PortName; $moderno = $false; $tipoPorta = ''
     try {
         $porta = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
-        $monitor = [string]$porta.PortMonitor
-        # TCP/IP: endereco da porta. Canon MFNP / EpsonNet / WSD: IP do registro ou do dispositivo, confirmado.
-        $end = Get-EnderecoDaPorta -NomeImpressora $p.Name -PortaNome $p.PortName -Monitor $monitor `
-            -HostTcp ([string]$porta.PrinterHostAddress) -IpsDoMapa $ipsDoMapa
-        $hostPorta = [string]$end.Host; $motivoEndereco = [string]$end.Motivo
+        $monitor = [string]$porta.PortMonitor; $tipoPorta = $monitor
+        # IPP moderno (Add-Printer -IppURL): porta WSD-... com a URL no dispositivo; tratada como a porta de internet antiga.
+        $log = Get-PortaLogica -PortaNome $p.PortName -Monitor $monitor
+        if ($log.Moderno) {
+            $monitor = $log.Monitor; $portaUrl = $log.Porta; $moderno = $true; $tipoPorta = 'IPP moderno'
+        } else {
+            # TCP/IP: endereco da porta. Canon MFNP / EpsonNet / WSD: IP do registro ou do dispositivo, confirmado.
+            $end = Get-EnderecoDaPorta -NomeImpressora $p.Name -PortaNome $p.PortName -Monitor $monitor `
+                -HostTcp ([string]$porta.PrinterHostAddress) -IpsDoMapa $ipsDoMapa
+            $hostPorta = [string]$end.Host; $motivoEndereco = [string]$end.Motivo
+        }
     } catch { if (Test-PortaPodeSerGerenciada $p.PortName) { Write-Log "aviso: porta de $($p.Name) ilegivel: $_" } }
-    $dec = Get-DecisaoImpressora -Nome $p.Name -Driver $p.DriverName -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta `
+    $dec = Get-DecisaoImpressora -Nome $p.Name -Driver $p.DriverName -Porta $portaUrl -Monitor $monitor -HostPorta $hostPorta `
         -MotivoEndereco $motivoEndereco -Mapa $mapa
-    $itens += [pscustomobject]@{ Printer = $p; Monitor = $monitor; Decisao = $dec; Acao = $dec.Acao }
+    $itens += [pscustomobject]@{ Printer = $p; Monitor = $tipoPorta; Decisao = $dec; Acao = $dec.Acao; PortaUrl = $portaUrl; Moderno = $moderno }
 }
 
 function Write-Relatorio {
@@ -336,6 +343,44 @@ if ($Modo -eq 'Trocar') {
         }
         if ($falhou) { $contTrocar[$nome] = @{ Falhas = [int]$c.Falhas + 1; Ultima = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss') } }
     }
+    # Ja no PRINTSRV pela porta de internet antiga (so Orientacao nas Propriedades): recria pelo IPP moderno,
+    # que traz as opcoes do equipamento (frente e verso, cor, bandeja, qualidade). So com o PRINTSRV respondendo.
+    if ($motivoAdiar -eq '') {
+        foreach ($i in @($itens | Where-Object { Test-DeveAtualizarParaModerno -Acao $_.Decisao.Acao -Moderno $_.Moderno -Disponivel $ippModerno })) {
+            $nome = $i.Printer.Name; $chave = 'moderno:' + $nome
+            $c = if ($contTrocar.ContainsKey($chave)) { $contTrocar[$chave] } else { @{ Falhas = 0; Ultima = '' } }
+            if (-not (Test-PodeTentarDeNovo -Falhas $c.Falhas -Ultima $c.Ultima -Agora $agoraDt -Limite 3 -IntervaloMinutos 1440)) {
+                Write-Log "$nome : atualizacao para IPP moderno adiada ($($c.Falhas) falhas; ultima $($c.Ultima))"
+                continue
+            }
+            $falhou = $false
+            try {
+                $qtd = Get-QtdTrabalhosNoPc $nome
+                if (-not (Test-PodeMexer -Trabalhos $qtd)) { Write-Log "$nome : atualizacao para IPP moderno adiada (trabalhos no PC)"; continue }
+                $sids = @(Get-SidsComPadrao $nome)
+                $res = Invoke-AtualizarParaModerno -Nome $nome -Url $i.Decisao.UrlPrintsrv
+                if ($res -eq 'ok') {
+                    Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
+                    $i.Acao = 'atualizado'; $i.Monitor = 'IPP moderno'
+                    $null = $contTrocar.Remove($chave)
+                    Write-Evento 202 "$nome recriada pelo IPP moderno em $($i.Decisao.UrlPrintsrv) (opcoes do equipamento no driver)."
+                } elseif ($res -eq 'mantido') {
+                    Write-Log "$nome : atualizacao para IPP moderno adiada (remocao nao confirmada)"
+                } elseif ($res -eq 'revertido') {
+                    Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
+                    $falhou = $true
+                    Write-Evento 290 "${nome}: a recriacao pelo IPP moderno falhou; voltou para a porta antiga $($i.Decisao.UrlPrintsrv) (continua no PRINTSRV)." 'Warning'
+                } else {
+                    $i.Acao = 'ausente'; $falhou = $true
+                    Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao pelo IPP moderno e a volta para $($i.Decisao.UrlPrintsrv) falharam. A proxima execucao tenta recriar a partir de $BackupArq." 'Error'
+                }
+            } catch {
+                $falhou = $true
+                Write-Evento 290 "${nome} : erro na atualizacao para IPP moderno: $_" 'Error'
+            }
+            if ($falhou) { $contTrocar[$chave] = @{ Falhas = [int]$c.Falhas + 1; Ultima = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss') } }
+        }
+    }
     try { Save-EstadoTrocar -Caminho $TrocarEstadoArq -Contadores $contTrocar } catch { Write-Log "aviso: $TrocarEstadoArq nao gravado: $_" }
     Write-Relatorio
     try {
@@ -381,7 +426,7 @@ foreach ($b in $backup) {
             continue
         }
         $sids = @(Get-SidsComPadrao $nome)
-        $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.Printer.PortName
+        $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.PortaUrl
         if ($res -eq 'ok') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'desfeito'
@@ -392,7 +437,7 @@ foreach ($b in $backup) {
         } elseif ($res -eq 'revertido') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'falha'
-            Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.Printer.PortName))." 'Error'
+            Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.PortaUrl))." 'Error'
         } else {
             $i.Acao = 'ausente'
             Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. A proxima execucao tenta recriar a partir de $BackupArq (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip))." 'Error'
@@ -414,6 +459,7 @@ try {
         try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
             $monitor = [string]$pt.PortMonitor; $hostPorta = [string]$pt.PrinterHostAddress
+            $log = Get-PortaLogica -PortaNome $p.PortName -Monitor $monitor
         } catch {
             if (Test-PortaPodeSerGerenciada $p.PortName) {
                 Write-Log "aviso: porta de $($p.Name) ilegivel ($_); tarefa de contingencia mantida"
@@ -421,7 +467,7 @@ try {
             }
             continue
         }
-        $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa).Acao
+        $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $log.Porta -Monitor $log.Monitor -HostPorta $hostPorta -Mapa $mapa).Acao
     }
     if ((-not (Test-RestamNoPrintsrv -Acoes $acoesAgora)) -and (Get-ScheduledTask -TaskName $TAREFA -ErrorAction SilentlyContinue)) {
         Unregister-ScheduledTask -TaskName $TAREFA -Confirm:$false -ErrorAction Stop

@@ -94,6 +94,15 @@ A tarefa testa a porta 631 do PRINTSRV. Com **2 falhas seguidas** (cerca de 5 a 
 
 - Preferências por impressora (frente e verso padrão etc.) e configurações de compartilhamento da impressora.
 - A impressora **padrão** é preservada **somente para usuários logados** no momento da troca; quem está deslogado pode precisar escolher de novo.
+- As abas próprias do fabricante (Canon, HP, Epson): o driver passa a ser o genérico do Windows (IPP Class).
+
+### IPP moderno (Windows 11) x porta antiga (Windows 10)
+
+- **Windows com `Add-Printer -IppURL` (Windows 11):** a impressora é criada pelo IPP moderno (porta `WSD-...` com descrição "IPP Port"; a URL do PRINTSRV fica no dispositivo `SWD\IPP\<Printer UUID>`). O driver genérico recebe as opções do equipamento: frente e verso, cor/cinza/preto, bandeja, tipo de papel, qualidade, várias páginas por folha. O relatório mostra `tipo_porta` = `IPP moderno`.
+- **Sem esse recurso (Windows 10):** porta de internet antiga (`http://...`); nas Propriedades aparece praticamente só **Orientação**.
+- Impressora já no PRINTSRV pela porta antiga num Windows 11: a troca horária a **recria pelo IPP moderno** (evento 202). Se falhar, volta à porta antiga (continua no PRINTSRV); depois de 3 falhas, uma tentativa por dia.
+- O IPP moderno manda o conteúdo em outra conexão (Create-Job + Send-Document): as filas do PRINTSRV usam a política `printsrv` do `filas.sh`, que aceita isso sem login. Sem ela o trabalho fica preso em "job-incoming".
+- O usuário chega como `LABSOBRALNET\usuario`; o Tinta Branca tira o domínio.
 
 ## Monitoramento: eventos (Application, origem PrintsrvGpo)
 
@@ -101,6 +110,7 @@ A tarefa testa a porta 631 do PRINTSRV. Com **2 falhas seguidas** (cerca de 5 a 
 |----|-------------|
 | 100 | Inventário: resumo (quantas impressoras, trocar/ignorar e motivos) |
 | 200 | Impressora trocada para o PRINTSRV |
+| 202 | Impressora recriada pelo IPP moderno (opções do equipamento no driver) |
 | 201 | Troca/desfazer adiado (fila com trabalhos, Windows não removeu, PRINTSRV fora ou contingência ativa) |
 | 290 | Erro ou aviso: falha, impressora ausente, recriada a partir do backup, trabalhos cancelados, impressora direta, pasta sem proteção |
 | 300 | Impressora desfeita (voltou ao driver e porta antigos) |

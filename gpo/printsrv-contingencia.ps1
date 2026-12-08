@@ -165,6 +165,7 @@ if ($backup.Count -gt 0) {
 
 # --- impressoras gerenciadas ---------------------------------------------------------------------
 $itens = @()
+$ippModerno = Test-IppModernoDisponivel
 try {
     foreach ($p in @(Get-Printer -ErrorAction Stop | Where-Object { $_.Type -eq 'Local' -and $_.Name -like $SomenteNomes })) {
         $monitor = ''; $hostPorta = ''
@@ -172,8 +173,10 @@ try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
             $monitor = [string]$pt.PortMonitor; $hostPorta = [string]$pt.PrinterHostAddress
         } catch { if (Test-PortaPodeSerGerenciada $p.PortName) { Write-Log "aviso: porta de $($p.Name) ilegivel: $_" } }
-        $dec = Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa
-        $itens += [pscustomobject]@{ Printer = $p; Decisao = $dec }
+        # IPP moderno: porta WSD-... com a URL no dispositivo, tratada como porta de internet
+        $log = Get-PortaLogica -PortaNome $p.PortName -Monitor $monitor
+        $dec = Get-DecisaoImpressora -Nome $p.Name -Porta $log.Porta -Monitor $log.Monitor -HostPorta $hostPorta -Mapa $mapa
+        $itens += [pscustomobject]@{ Printer = $p; Decisao = $dec; PortaUrl = $log.Porta; Moderno = $log.Moderno }
     }
 } catch {
     Write-Evento 290 "contingencia: falha ao listar impressoras: $_" 'Error'
@@ -260,16 +263,16 @@ foreach ($i in $alvos) {
         }
         $sids = @(Get-SidsComPadrao $nome)
         $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `
-            -Alvo @{ Tipo = 'ipp'; Url = $destino } -Volta @{ Tipo = 'ipp'; Url = $p.PortName } -Reserva (Get-ReservaDoBackup $nome)
+            -Alvo @{ Tipo = 'ipp'; Url = $destino; Moderno = $ippModerno } -Volta @{ Tipo = 'ipp'; Url = $i.PortaUrl; Moderno = [bool]$i.Moderno } -Reserva (Get-ReservaDoBackup $nome)
         if ($res -eq 'ausente') {
             $falhou = $true
-            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($p.PortName) falharam (sem entrada valida em $BackupArq). Recriar manualmente." 'Error'
+            Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($i.PortaUrl) falharam (sem entrada valida em $BackupArq). Recriar manualmente." 'Error'
         } elseif ($res -eq 'reserva') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
-            Write-Evento 290 "${nome} : a troca para $destino e a volta para $($p.PortName) falharam; a impressora foi recriada com o driver e a porta originais do backup (fora do PRINTSRV). A troca horaria devolve ao PRINTSRV quando ele responder." 'Error'
+            Write-Evento 290 "${nome} : a troca para $destino e a volta para $($i.PortaUrl) falharam; a impressora foi recriada com o driver e a porta originais do backup (fora do PRINTSRV). A troca horaria devolve ao PRINTSRV quando ele responder." 'Error'
         } elseif ($res -eq 'mantido') {
             $falhou = $true
-            Write-Evento 290 "${nome} : o Windows nao conseguiu remover a impressora; nada foi criado e ela continua em $($p.PortName). Nova tentativa na proxima passada." 'Warning'
+            Write-Evento 290 "${nome} : o Windows nao conseguiu remover a impressora; nada foi criado e ela continua em $($i.PortaUrl). Nova tentativa na proxima passada." 'Warning'
         } else {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             if ($res -eq 'ok') {
@@ -277,7 +280,7 @@ foreach ($i in $alvos) {
                 else { Write-Evento 401 "$nome devolvida ao PRINTSRV: $destino." }
             } else {
                 $falhou = $true
-                Write-Evento 290 "${nome} : a troca para $destino falhou; a impressora foi restaurada em $($p.PortName)." 'Error'
+                Write-Evento 290 "${nome} : a troca para $destino falhou; a impressora foi restaurada em $($i.PortaUrl)." 'Error'
             }
         }
     } catch {

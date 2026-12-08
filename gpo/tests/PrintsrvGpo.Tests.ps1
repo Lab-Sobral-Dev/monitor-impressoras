@@ -213,6 +213,8 @@ Describe 'Invoke-RecriarImpressora (com mocks)' {
         $global:T = @{ Ipp = $false; Add = $false; IppOk = $ippFunciona; VoltaOk = $voltaFunciona; Remocoes = 0 }
     }
 
+    # Windows sem IPP moderno (Windows 10): porta de internet antiga via printui
+    Mock -ModuleName PrintsrvGpo Test-IppModernoDisponivel { $false }
     Mock -ModuleName PrintsrvGpo Remove-Printer { $global:T.Remocoes++ ; $global:T.Ipp = $false; $global:T.Add = $false }
     Mock -ModuleName PrintsrvGpo Start-Process { if ($global:T.IppOk) { $global:T.Ipp = $true }; [pscustomobject]@{ HasExited = $true } }
     Mock -ModuleName PrintsrvGpo Get-PrinterPort { [pscustomobject]@{ Name = $porta } }
@@ -889,5 +891,104 @@ Describe 'Get-IpWsdDaImpressora' {
     It 'sem dispositivo: vazio' {
         Mock Get-DispositivosWsd -ModuleName PrintsrvGpo { @() }
         Get-IpWsdDaImpressora -NomeImpressora 'a' | Should Be ''
+    }
+}
+
+Describe 'Get-PortaLogica' {
+    It 'porta IPP moderna vira Internet Port com a URL do dispositivo' {
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { 'http://192.86.221.216:631/printers/rh' }
+        $r = Get-PortaLogica -PortaNome 'WSD-48fa' -Monitor 'WSD Port Monitor'
+        $r.Porta | Should Be 'http://192.86.221.216:631/printers/rh'
+        $r.Monitor | Should Be 'Internet Port'
+        $r.Moderno | Should Be $true
+    }
+    It 'WSD comum (sem URL IPP) fica como esta' {
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { '' }
+        $r = Get-PortaLogica -PortaNome 'WSD-48fa' -Monitor 'WSD Port Monitor'
+        $r.Porta | Should Be 'WSD-48fa'; $r.Monitor | Should Be 'WSD Port Monitor'; $r.Moderno | Should Be $false
+    }
+    It 'outros monitores nao consultam o dispositivo' {
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { throw 'nao devia chamar' }
+        $r = Get-PortaLogica -PortaNome 'http://x/printers/rh' -Monitor 'Internet Port'
+        $r.Porta | Should Be 'http://x/printers/rh'; $r.Moderno | Should Be $false
+    }
+}
+
+Describe 'Test-ImpressoraComoAlvo (ipp moderno)' {
+    $url = 'http://192.86.221.216:631/printers/rh'
+    It 'alvo moderno exige a URL no dispositivo IPP' {
+        Mock Get-Printer -ModuleName PrintsrvGpo { [pscustomobject]@{ Name = 'a'; PortName = 'WSD-1'; DriverName = 'Microsoft IPP Class Driver' } }
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { 'http://192.86.221.216:631/printers/rh' }
+        Test-ImpressoraComoAlvo -Nome 'a' -Alvo @{ Tipo = 'ipp'; Url = $url; Moderno = $true } | Should Be $true
+    }
+    It 'alvo moderno nao aceita a porta antiga com a mesma URL' {
+        Mock Get-Printer -ModuleName PrintsrvGpo { [pscustomobject]@{ Name = 'a'; PortName = 'http://192.86.221.216:631/printers/rh' } }
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { '' }
+        Test-ImpressoraComoAlvo -Nome 'a' -Alvo @{ Tipo = 'ipp'; Url = $url; Moderno = $true } | Should Be $false
+    }
+    It 'alvo antigo exige a porta com a URL' {
+        Mock Get-Printer -ModuleName PrintsrvGpo { [pscustomobject]@{ Name = 'a'; PortName = 'WSD-1' } }
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { 'http://192.86.221.216:631/printers/rh' }
+        Test-ImpressoraComoAlvo -Nome 'a' -Alvo @{ Tipo = 'ipp'; Url = $url; Moderno = $false } | Should Be $false
+    }
+    It 'sem preferencia aceita qualquer um dos dois' {
+        Mock Get-Printer -ModuleName PrintsrvGpo { [pscustomobject]@{ Name = 'a'; PortName = 'WSD-1' } }
+        Mock Get-UrlIppModerno -ModuleName PrintsrvGpo { 'http://192.86.221.216:631/printers/rh' }
+        Test-ImpressoraComoAlvo -Nome 'a' -Alvo @{ Tipo = 'ipp'; Url = $url } | Should Be $true
+    }
+}
+
+Describe 'Test-DeveAtualizarParaModerno' {
+    It 'no PRINTSRV pela porta antiga, com IPP moderno disponivel: atualiza' {
+        Test-DeveAtualizarParaModerno -Acao 'ja-no-printsrv' -Moderno $false -Disponivel $true | Should Be $true
+    }
+    It 'ja moderna, sem suporte, ou fora do PRINTSRV: nao atualiza' {
+        Test-DeveAtualizarParaModerno -Acao 'ja-no-printsrv' -Moderno $true -Disponivel $true | Should Be $false
+        Test-DeveAtualizarParaModerno -Acao 'ja-no-printsrv' -Moderno $false -Disponivel $false | Should Be $false
+        Test-DeveAtualizarParaModerno -Acao 'em-contingencia' -Moderno $false -Disponivel $true | Should Be $false
+        Test-DeveAtualizarParaModerno -Acao 'trocar' -Moderno $false -Disponivel $true | Should Be $false
+    }
+}
+
+Describe 'Test-PortaPodeSerGerenciada (IPP moderno)' {
+    It 'porta WSD com IPP PortId e gerenciada' {
+        Mock Test-PortaIppModerna -ModuleName PrintsrvGpo { $true }
+        Test-PortaPodeSerGerenciada 'WSD-48fa' | Should Be $true
+    }
+    It 'porta WSD comum nao e' {
+        Mock Test-PortaIppModerna -ModuleName PrintsrvGpo { $false }
+        Test-PortaPodeSerGerenciada 'WSD-48fa' | Should Be $false
+    }
+}
+
+Describe 'Recriacao pelo IPP moderno (com mocks)' {
+    $url = 'http://192.86.221.216:631/printers/rh'
+    Mock -ModuleName PrintsrvGpo Test-IppModernoDisponivel { $true }
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:M.Existe = $false; $global:M.Moderna = $false }
+    Mock -ModuleName PrintsrvGpo Start-Process { if ($global:M.AntigaOk) { $global:M.Existe = $true; $global:M.Moderna = $false }; [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Add-Printer { if ($IppURL -and $global:M.ModernaOk) { $global:M.Existe = $true; $global:M.Moderna = $true } }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        if (-not $global:M.Existe) { return $null }
+        if ($global:M.Moderna) { return [pscustomobject]@{ Name = 'ZZ'; PortName = 'WSD-1'; DriverName = 'Microsoft IPP Class Driver' } }
+        return [pscustomobject]@{ Name = 'ZZ'; PortName = 'http://192.86.221.216:631/printers/rh'; DriverName = 'Microsoft IPP Class Driver' }
+    }
+    Mock -ModuleName PrintsrvGpo Get-UrlIppModerno { if ($PortaNome -eq 'WSD-1') { 'http://192.86.221.216:631/printers/rh' } else { '' } }
+
+    It 'troca nova usa Add-Printer -IppURL' {
+        $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $true; AntigaOk = $true }
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo 'D' -PortaAntiga '1.2.3.4' -IpAntigo '1.2.3.4' -EsperaSegundos 1 | Should Be 'ok'
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1 -ParameterFilter { $IppURL -eq 'http://192.86.221.216:631/printers/rh' }
+        $global:M.Moderna | Should Be $true
+    }
+    It 'atualizar: porta antiga vira IPP moderno' {
+        $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $true; AntigaOk = $true }
+        Invoke-AtualizarParaModerno -Nome 'ZZ' -Url $url -EsperaSegundos 1 | Should Be 'ok'
+        $global:M.Moderna | Should Be $true
+    }
+    It 'atualizar: se o moderno falha, volta a porta antiga' {
+        $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $false; AntigaOk = $true }
+        Invoke-AtualizarParaModerno -Nome 'ZZ' -Url $url -EsperaSegundos 1 | Should Be 'revertido'
+        $global:M.Existe | Should Be $true
+        $global:M.Moderna | Should Be $false
     }
 }

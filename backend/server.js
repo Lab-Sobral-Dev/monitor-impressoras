@@ -738,7 +738,9 @@ function parsePageLogLine(linha) {
     const semAspas = String(linha).replace(/^"|"$/g, '');
     const campos = semAspas.split('|');
     if (campos.length < 8) return null;
-    const [impressora, usuario, jobId, , pagina, copias, hostname, documento] = campos;
+    const [impressora, usuarioBruto, jobId, , pagina, copias, hostname, documento] = campos;
+    // O IPP moderno do Windows (Add-Printer -IppURL) manda "DOMINIO\usuario"; a porta antiga mandava só "usuario".
+    const usuario = String(usuarioBruto || '').split('\\').pop();
     if (!impressora || !usuario) return null;
     return {
         impressora,

@@ -6,6 +6,7 @@ set -u
 
 CONF="${1:-$(dirname "$0")/filas.conf}"
 DRY="${FILAS_DRY:-0}"
+CUPSD_CONF="${FILAS_CUPSD_CONF:-/etc/cups/cupsd.conf}"
 ok=0
 falhou=0
 
@@ -66,6 +67,61 @@ desfazer() {
   fi
 }
 
+# Política "printsrv": igual à padrão, mas Send-Document/Send-URI/Close-Job sem exigir
+# login do dono. O Windows (IPP moderno, Add-Printer -IppURL) abre o trabalho com Create-Job
+# e manda o conteúdo em OUTRA conexão sem autenticação; na política padrão o CUPS
+# recusa (HTTP 426) e o trabalho fica preso em "job-incoming".
+POLITICA='<Policy printsrv>
+  JobPrivateAccess default
+  JobPrivateValues default
+  SubscriptionPrivateAccess default
+  SubscriptionPrivateValues default
+  <Limit Create-Job Print-Job Print-URI Validate-Job Send-Document Send-URI Close-Job>
+    Order deny,allow
+  </Limit>
+  <Limit Hold-Job Release-Job Restart-Job Purge-Jobs Set-Job-Attributes Create-Job-Subscription Renew-Subscription Cancel-Subscription Get-Notifications Reprocess-Job Cancel-Current-Job Suspend-Current-Job Resume-Job Cancel-My-Jobs CUPS-Move-Job>
+    Require user @OWNER @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit CUPS-Get-Document>
+    AuthType Default
+    Require user @OWNER @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit CUPS-Add-Modify-Printer CUPS-Delete-Printer CUPS-Add-Modify-Class CUPS-Delete-Class CUPS-Set-Default CUPS-Get-Devices>
+    AuthType Default
+    Require user @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit Pause-Printer Resume-Printer Enable-Printer Disable-Printer Pause-Printer-After-Current-Job Hold-New-Jobs Release-Held-New-Jobs Deactivate-Printer Activate-Printer Restart-Printer Shutdown-Printer Startup-Printer Promote-Job Schedule-Job-After Cancel-Jobs CUPS-Accept-Jobs CUPS-Reject-Jobs>
+    AuthType Default
+    Require user @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit Cancel-Job>
+    Require user @OWNER @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit CUPS-Authenticate-Job>
+    AuthType Default
+    Require user @OWNER @SYSTEM
+    Order deny,allow
+  </Limit>
+  <Limit All>
+    Order deny,allow
+  </Limit>
+</Policy>'
+
+# Acrescenta a política ao cupsd.conf se faltar (antes do cupsctl, que reinicia o cupsd).
+garantir_politica() {
+  [ "$DRY" = "1" ] && { echo "garantir politica printsrv em $CUPSD_CONF"; return 0; }
+  grep -q '^<Policy printsrv>' "$CUPSD_CONF" 2>/dev/null && return 0
+  printf '
+%s
+' "$POLITICA" >> "$CUPSD_CONF" || { echo "AVISO: não consegui gravar a política printsrv em $CUPSD_CONF"; return 1; }
+  echo "política printsrv acrescentada em $CUPSD_CONF"
+}
+
 # Remove espaços no início e no fim.
 aparar() {
   local v="$1"
@@ -78,6 +134,8 @@ if [ ! -r "$CONF" ]; then
   echo "OK 0 / FALHOU 1"
   exit 1
 fi
+
+garantir_politica
 
 executar cupsctl --remote-any --share-printers 'ServerAlias=*' ||
   echo "AVISO: cupsctl falhou: $ERRO"
@@ -110,7 +168,7 @@ while IFS= read -r linha || [ -n "$linha" ]; do
     fi
     anterior="$ANTERIOR"
   fi
-  if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job; then
+  if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv; then
     echo "FALHOU $fila: lpadmin (driver/impressora): $ERRO"
     desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))

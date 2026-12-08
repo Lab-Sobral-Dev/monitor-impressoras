@@ -24,6 +24,11 @@ describe('parsePageLogLine', () => {
         expect(parsePageLogLine('PIXMA130|jsilva|42')).toBeNull();
     });
 
+    it('tira o domínio do usuário (IPP moderno do Windows manda DOMINIO\\usuario)', () => {
+        const r = parsePageLogLine('ti-marketing|LABSOBRALNET\\vsantos|28|[08/Dec/2026:19:56:30 +0000]|1|1|192.86.221.55|document');
+        expect(r.usuario).toBe('vsantos');
+    });
+
     it('retorna null quando impressora ou usuário estão vazios', () => {
         const linha = '|jsilva|42|[08/Sep/2026:14:55:09 +0000]|1|1|LABTI07|relatorio.pdf';
         expect(parsePageLogLine(linha)).toBeNull();

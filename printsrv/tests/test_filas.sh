@@ -52,6 +52,10 @@ confere() { # descricao esperado atual
     echo "ok: $1"
   fi
 }
+export FILAS_CUPSD_CONF="$TMP/cupsd.conf"
+printf '<Policy default>
+</Policy>
+' > "$FILAS_CUPSD_CONF"
 rodar() { # arquivo.conf -> saida padrao do filas.sh
   PATH="$TMP/bin:$PATH" FILAS_ESPERA=0 bash "$FILAS_SH" "$1" 2>/dev/null
 }
@@ -61,7 +65,7 @@ CODIGO=$?
 
 confere "cupsctl primeiro" "cupsctl --remote-any --share-printers ServerAlias=*" "$(head -n1 "$LOG")"
 ESPERADO_RH="lpstat -v rh
-lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job
+lpadmin -p rh -E -v ipp://192.86.221.13/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv
 lpadmin -p rh -v captura:ipp://192.86.221.13/ipp/print
 cupsenable rh
 cupsaccept rh"
@@ -70,7 +74,7 @@ confere "espera o cupsd antes de cada fila" "lpstat -r" "$(grep -B1 '^lpstat -v 
 confere "contabilidade usa captura:socket" "1" "$(grep -c -- '-p contabilidade -v captura:socket://192.86.221.20:9100' "$LOG")"
 confere "contabilidade usa PPD generico" "1" "$(grep -c -- '-p contabilidade -E -v socket://192.86.221.20:9100 -m drv:///sample.drv/generic.ppd' "$LOG")"
 ESPERADO_MORTA="lpstat -v morta
-lpadmin -p morta -E -v ipp://192.0.2.1/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job
+lpadmin -p morta -E -v ipp://192.0.2.1/ipp/print -m everywhere -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv
 lpadmin -x morta"
 confere "fila morta nova e removida apos falha" "$ESPERADO_MORTA" "$(grep -- 'morta' "$LOG")"
 confere "saida avisa remocao" "1" "$(printf '%s\n' "$SAIDA" | grep -c 'morta: fila criada pela metade foi removida')"
@@ -78,6 +82,12 @@ confere "fila morta nao e habilitada" "0" "$(grep -c -E '^cups(enable|accept) mo
 confere "ultima linha da saida" "OK 2 / FALHOU 1" "$(printf '%s\n' "$SAIDA" | tail -n1)"
 confere "mensagem FALHOU por fila" "1" "$(printf '%s\n' "$SAIDA" | grep -c '^FALHOU morta: ')"
 confere "codigo de saida 1 com falha" "1" "$CODIGO"
+
+confere "politica printsrv acrescentada uma vez" "1" "$(grep -c '^<Policy printsrv>' "$FILAS_CUPSD_CONF")"
+confere "politica libera Send-Document sem login" "1" "$(sed -n '/^<Policy printsrv>/,/^<\/Policy>/p' "$FILAS_CUPSD_CONF" | grep -c 'Limit Create-Job Print-Job Print-URI Validate-Job Send-Document Send-URI Close-Job')"
+confere "politica padrao intacta" "1" "$(grep -c '^<Policy default>' "$FILAS_CUPSD_CONF")"
+rodar "$TMP/filas.conf" >/dev/null
+confere "politica nao duplica ao rodar de novo" "1" "$(grep -c '^<Policy printsrv>' "$FILAS_CUPSD_CONF")"
 
 # Linha com campos faltando
 printf 'ruim;so-dois-campos\nrh;ipp://192.86.221.13/ipp/print;everywhere\n' > "$TMP/ruim.conf"
