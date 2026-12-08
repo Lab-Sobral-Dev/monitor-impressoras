@@ -69,7 +69,13 @@ Aponta as impressoras dos PCs do domínio para as filas do PRINTSRV (CUPS, 192.8
 - **Impressora que sumiu:** toda execução de `Trocar`/`Desfazer` e da contingência recria, com o driver e a porta originais, as impressoras do `backup.json` que não existem mais (evento 290 "recriada a partir do backup"). Para **apagar de vez** uma impressora trocada, apague também a entrada dela no `backup.json`, senão ela volta. O `Inventario` não altera nada.
 - **`backup.json` guarda o original da primeira troca para sempre** (nunca é sobrescrito). Se a TI mudar o driver ou o IP de uma impressora depois de um `Desfazer`, apague a entrada dela do `backup.json` (como administrador) **antes** da próxima `Trocar`; senão um `Desfazer` ou uma recuperação futura recria com os dados antigos.
 - Só uma execução por vez no PC (mutex `Global\PrintsrvGpo`): se outra estiver rodando, registra "outra execucao em andamento" no log e sai.
-- Só são trocadas impressoras **locais** (`Type Local`) em porta **Standard TCP/IP** (IP, ou nome de host que resolve para um IP) cujo IP está no `mapa.csv`. Porta Internet (IPP), WSD, Canon MFNP, EpsonNet e USB **não** são trocadas. Impressoras de conexão (`\\servidor\fila`) estão fora do escopo.
+- Só são trocadas impressoras **locais** (`Type Local`) cujo equipamento está no `mapa.csv`, nestas portas:
+  - **Standard TCP/IP**: IP, ou nome de host que resolve para um IP.
+  - **Canon MFNP** e **EpsonNet** (instaladas pelo instalador do fabricante): o IP vem do registro da porta. Como essas portas acompanham o equipamento pelo MAC, o IP guardado pode estar velho: a troca só acontece se o MAC de quem responde hoje naquele IP for o da porta. Se não responder ou for outro equipamento, fica `ignorar` com o motivo e tenta na próxima hora.
+  - **WSD** (descoberta automática na rede): o IP vem do dispositivo descoberto, só se ele estiver presente na rede naquele momento (`dispositivo WSD fora da rede agora`).
+- **Fax nunca é trocado** (nome ou driver com a palavra "fax"), em qualquer porta: o envio de fax sairia impresso.
+- Porta Internet (IPP) de fora do PRINTSRV, USB e outros monitores **não** são trocados. Impressoras de conexão (`\\servidor\fila`) estão fora do escopo.
+- No `Desfazer`, a impressora volta com o driver e a porta originais. Se a porta original (ex.: WSD) tiver sumido, ela é recriada como porta TCP/IP com o mesmo nome e o IP do backup.
 - Impressoras com trabalhos na fila não são mexidas naquela passada (evento 201); entram na próxima.
 - Cópias do Windows com nome "(Copiar n)" aparecem no relatório como `copia duplicada` e são ignoradas.
 - A tarefa `PrintsrvGpo-Contingencia` (SYSTEM, a cada 5 minutos, por 10 anos a partir do registro; não inicia nova instância se a anterior ainda roda; limite de 10 minutos; roda na bateria) é registrada **no fim de toda execução de Trocar**, se ainda não existir.
