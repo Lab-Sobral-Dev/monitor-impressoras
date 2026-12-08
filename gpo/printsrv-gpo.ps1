@@ -235,7 +235,7 @@ foreach ($p in $impressoras) {
         $porta = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
         $monitor = [string]$porta.PortMonitor
         $hostPorta = [string]$porta.PrinterHostAddress
-    } catch { Write-Log "aviso: porta de $($p.Name) ilegivel: $_" }
+    } catch { if (Test-PortaPodeSerGerenciada $p.PortName) { Write-Log "aviso: porta de $($p.Name) ilegivel: $_" } }
     $dec = Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa
     $itens += [pscustomobject]@{ Printer = $p; Monitor = $monitor; Decisao = $dec; Acao = $dec.Acao }
 }
@@ -410,8 +410,10 @@ try {
             $pt = Get-PrinterPort -Name $p.PortName -ErrorAction Stop
             $monitor = [string]$pt.PortMonitor; $hostPorta = [string]$pt.PrinterHostAddress
         } catch {
-            Write-Log "aviso: porta de $($p.Name) ilegivel ($_); tarefa de contingencia mantida"
-            $acoesAgora += 'incerta'
+            if (Test-PortaPodeSerGerenciada $p.PortName) {
+                Write-Log "aviso: porta de $($p.Name) ilegivel ($_); tarefa de contingencia mantida"
+                $acoesAgora += 'incerta'
+            }
             continue
         }
         $acoesAgora += (Get-DecisaoImpressora -Nome $p.Name -Porta $p.PortName -Monitor $monitor -HostPorta $hostPorta -Mapa $mapa).Acao

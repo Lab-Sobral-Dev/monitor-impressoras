@@ -538,6 +538,13 @@ function Get-QtdTrabalhos {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop).Count } catch { return -1 }
 }
 
+function Test-PortaPodeSerGerenciada {
+    # Impressora no PRINTSRV ou em contingencia sempre tem porta de internet ('http://...'). Porta ilegivel com
+    # outro nome (ex.: WSD-... de impressora cujo dispositivo sumiu) nunca e nossa: nem aviso, nem 'incerta'.
+    param([string]$Porta)
+    return ([string]$Porta).StartsWith('http', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Test-TrabalhoNoPc {
     # Numa porta de internet (IPP) o Windows lista tambem a fila remota (do equipamento ou do PRINTSRV),
     # com trabalhos de outras pessoas. Esses chegam sem tipo de dados; um trabalho que ainda esta no
@@ -553,4 +560,4 @@ function Get-QtdTrabalhosNoPc {
     try { return @(Get-PrintJob -PrinterName $Nome -ErrorAction Stop | Where-Object { Test-TrabalhoNoPc $_ }).Count } catch { return -1 }
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida -Variable PRINTSRV_BASE

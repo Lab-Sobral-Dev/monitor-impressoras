@@ -697,3 +697,17 @@ Describe 'Get-QtdTrabalhosNoPc' {
         Get-QtdTrabalhosNoPc 'ZZ' | Should Be -1
     }
 }
+
+Describe 'Test-PortaPodeSerGerenciada' {
+    It 'porta de internet pode ser do PRINTSRV ou contingencia' {
+        Test-PortaPodeSerGerenciada 'http://192.86.221.216:631/printers/rh' | Should Be $true
+        Test-PortaPodeSerGerenciada 'HTTP://192.86.221.13:631/ipp/print' | Should Be $true
+    }
+    It 'porta WSD (visto: Canon GX7000 series-2 com porta sumida) nao e gerenciada' {
+        Test-PortaPodeSerGerenciada 'WSD-2a413126-0d86-4b1c-941a-c26dd9bd5578' | Should Be $false
+    }
+    It 'porta TCP/IP ou vazia nao e gerenciada' {
+        Test-PortaPodeSerGerenciada '192.86.221.13' | Should Be $false
+        Test-PortaPodeSerGerenciada '' | Should Be $false
+    }
+}
