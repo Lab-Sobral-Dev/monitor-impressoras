@@ -185,7 +185,15 @@ function Remove-ImpressoraConfirmada {
     # Remove a impressora e CONFIRMA que sumiu (espera ate $EsperaSegundos). $false = continua la (nao criar nada).
     param([string]$Nome, [int]$EsperaSegundos = 10)
     if (-not (Get-Printer -Name $Nome -ErrorAction SilentlyContinue)) { return $true }
-    try { Remove-Printer -Name $Nome -ErrorAction Stop } catch { }
+    try { Remove-Printer -Name $Nome -ErrorAction Stop }
+    catch {
+        # Porta IPP cuja fila remota lista trabalhos (ex.: historico da MF650C): Remove-Printer falha com
+        # 0x8007000d (dados invalidos). O WMI antigo (Win32_Printer) remove nesse caso.
+        try {
+            $filtro = "Name='{0}'" -f ($Nome.Replace('\', '\\').Replace("'", "\'"))
+            Get-CimInstance -ClassName Win32_Printer -Filter $filtro -ErrorAction Stop | Remove-CimInstance -ErrorAction Stop
+        } catch { }
+    }
     $fim = (Get-Date).AddSeconds($EsperaSegundos)
     do {
         if (-not (Get-Printer -Name $Nome -ErrorAction SilentlyContinue)) { return $true }

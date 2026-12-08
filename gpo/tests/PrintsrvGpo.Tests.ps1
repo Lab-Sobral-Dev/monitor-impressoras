@@ -353,6 +353,8 @@ Describe 'Write-LogRotativo' {
 
 Describe 'Invoke-TrocaComVolta: remocao nao confirmada' {
     Mock -ModuleName PrintsrvGpo Remove-Printer { throw 'falha ao remover' }
+    Mock -ModuleName PrintsrvGpo Get-CimInstance { New-CimInstance -ClassName Win32_Printer -Namespace root/cimv2 -ClientOnly -Property @{ Name = 'ZZ' } }
+    Mock -ModuleName PrintsrvGpo Remove-CimInstance { }
     Mock -ModuleName PrintsrvGpo Start-Process { [pscustomobject]@{ HasExited = $true } }
     Mock -ModuleName PrintsrvGpo Add-Printer { }
     Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
@@ -364,6 +366,29 @@ Describe 'Invoke-TrocaComVolta: remocao nao confirmada' {
         Assert-MockCalled -ModuleName PrintsrvGpo Start-Process -Times 0
         Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0
         Assert-MockCalled -ModuleName PrintsrvGpo Remove-Printer -Times 1 -Exactly
+        Assert-MockCalled -ModuleName PrintsrvGpo Remove-CimInstance -Times 1 -Exactly
+    }
+}
+
+Describe 'Invoke-TrocaComVolta: Remove-Printer falha e o WMI antigo remove' {
+    # visto na MF650C: porta IPP direta com trabalhos do equipamento listados -> Remove-Printer da 0x8007000d
+    $global:W = @{ Existe = $true; Ipp = $false; Filtro = '' }
+    Mock -ModuleName PrintsrvGpo Remove-Printer { throw 'HRESULT 0x8007000d' }
+    Mock -ModuleName PrintsrvGpo Get-CimInstance { $global:W.Filtro = $Filter; New-CimInstance -ClassName Win32_Printer -Namespace root/cimv2 -ClientOnly -Property @{ Name = 'x' } }
+    Mock -ModuleName PrintsrvGpo Remove-CimInstance { $global:W.Existe = $false }
+    Mock -ModuleName PrintsrvGpo Start-Process { $global:W.Ipp = $true; [pscustomobject]@{ HasExited = $true } }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        if ($global:W.Ipp) { return [pscustomobject]@{ Name = "ZZ d'Agua"; PortName = 'http://a/b'; DriverName = 'Microsoft IPP Class Driver' } }
+        if ($global:W.Existe) { return [pscustomobject]@{ Name = "ZZ d'Agua"; PortName = 'http://direta/ipp/print'; DriverName = 'Microsoft IPP Class Driver' } }
+        return $null
+    }
+    It "remove pelo Win32_Printer e cria o alvo ('ok')" {
+        $r = Invoke-TrocaComVolta -Nome "ZZ d'Agua" -Alvo @{ Tipo = 'ipp'; Url = 'http://a/b' } -Volta @{ Tipo = 'ipp'; Url = 'http://direta/ipp/print' } -EsperaSegundos 1 -EsperaRemocaoSegundos 1
+        $r | Should Be 'ok'
+        Assert-MockCalled -ModuleName PrintsrvGpo Remove-CimInstance -Times 1 -Exactly
+    }
+    It 'escapa o apostrofo no filtro WQL' {
+        $global:W.Filtro | Should Be "Name='ZZ d\'Agua'"
     }
 }
 
