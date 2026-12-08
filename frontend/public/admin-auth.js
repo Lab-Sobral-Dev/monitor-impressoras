@@ -217,7 +217,6 @@ const MENU = [
   ['Cadastro',     'dispositivos.html', 'impressoras', ['cadastrar.html']],
   ['Estoque',      'estoque.html',      'estoque',     []],
   ['Relatórios',   'relatorios.html',   'relatorios',  []],
-  ['Impressões',   'impressoes.html',   '__ver_impressoes', []],
   ['Usuários',     'usuarios.html',     'usuarios',    []],
 ];
 

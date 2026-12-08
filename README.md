@@ -75,7 +75,7 @@ ALLOWED_ORIGIN=http://localhost:3000
 
 Importante: sem `DOCKING_SECRET_MONITOR_IMPRESSORAS` ninguem consegue entrar, pois a unica porta de entrada e o SSO do Gestao.
 
-### Visualização de impressões (aba Impressões)
+### Visualização de impressões (Relatórios → Auditoria de impressão → Conteúdo das impressões)
 
 Mostra o conteúdo das impressões capturadas pelo PRINTSRV, por setor e por pessoa, com visualizador de PDF/JPG. Variáveis:
 
@@ -86,7 +86,7 @@ Mostra o conteúdo das impressões capturadas pelo PRINTSRV, por setor e por pes
 Requisitos e acesso:
 
 - O conteúdo só aparece depois que o PRINTSRV passa a capturar e as impressoras recebem a GPO (ver `docs/superpowers/specs/2026-12-07-visualizacao-impressoes-design.md`). Enquanto a parte 2 (captura no PRINTSRV) não existir, a aba fica vazia e não aparece aviso de queda (o PRINTSRV responde 404 para `/api/conteudos`; só erro de rede, timeout ou 5xx contam como PRINTSRV fora do ar). Períodos em que o PRINTSRV estava fora do ar não têm conteúdo.
-- A aba é restrita: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. Só quem já tem a marca (ou está em `IMPRESSOES_LIBERADORES`) pode concedê-la ou retirá-la; cada alteração é registrada no log. Ao retirar, as sessões do usuário são encerradas na hora; ao conceder, vale no próximo login. A lista mostra no máximo as 500 impressões mais recentes do filtro.
+- Fica em Relatórios → Auditoria de impressão, no seletor "Conteúdo das impressões" (o outro, "Registros", é a tabela de auditoria de sempre). Precisa da permissão de Relatórios e da marca própria. O seletor só aparece para quem tem a marca: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. Só quem já tem a marca (ou está em `IMPRESSOES_LIBERADORES`) pode concedê-la ou retirá-la; cada alteração é registrada no log. Ao retirar, as sessões do usuário são encerradas na hora; ao conceder, vale no próximo login. A lista mostra no máximo as 500 impressões mais recentes do filtro.
 - Guardar conteúdo de impressão é tratamento de dado pessoal (LGPD). Antes de liberar para mais pessoas, a gestão deve aprovar e os funcionários devem ser informados.
 
 ## Execucao Local
@@ -168,7 +168,7 @@ npm test
 - `estoque.html`: controle de suprimentos.
 - `usuarios.html`: gerenciamento de usuarios.
 - `relatorios.html`: relatorios tecnicos e operacionais.
-- `impressoes.html`: visualização de impressões capturadas (somente TI, ver acima).
+- `impressoes.html`: endereço antigo; redireciona para Relatórios → Auditoria de impressão, onde fica a visualização de impressões capturadas (somente TI, ver acima).
 
 ## Principais Rotas da API
 

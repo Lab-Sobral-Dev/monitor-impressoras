@@ -162,7 +162,7 @@ test('usuario filtra por igualdade exata (maria não traz mariana)', async () =>
 });
 
 test('CSP libera blob: para imagem e frame (visualizador de impressões)', async () => {
-    const res = await request(app).get('/impressoes.html');
+    const res = await request(app).get('/relatorios.html');
     const csp = res.headers['content-security-policy'];
     expect(csp).toContain("img-src 'self' data: blob:");
     expect(csp).toContain("frame-src 'self' blob:");

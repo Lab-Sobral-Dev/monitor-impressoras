@@ -13,6 +13,52 @@
     .rel-tab.act{border-color:var(--accent);color:var(--accent);background:rgba(251,102,2,.08)}
     .rel-tab:hover:not(.act){border-color:#555;color:var(--tx)}
     .rel-panel{display:none}.rel-panel.act{display:block}
+    /* Auditoria: alternar Registros / Conteudo das impressoes (somente quem tem a marca) */
+    .aud-modo{display:inline-flex;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:3px;margin-bottom:16px}
+    .aud-modo button{border:0;background:none;padding:6px 14px;border-radius:6px;font:inherit;font-weight:700;font-size:13px;color:var(--mt);cursor:pointer}
+    .aud-modo button[aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+    .aud-modo button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+    /* Visualizador de conteudo (antiga tela Impressoes), com classes proprias para nao conflitar */
+    .imc{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 230px);min-height:520px;background:var(--card);border:1px solid var(--bd);border-radius:12px;overflow:hidden}
+    .imc-col{border-right:1px solid var(--bd);display:flex;flex-direction:column;min-height:0}
+    .imc-topo{padding:14px 16px;border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:10px}
+    .imc-topo input{margin:0;background:var(--bg);border:1.5px solid var(--bd);color:var(--tx);padding:8px 12px;border-radius:8px;font:inherit;font-size:13px}
+    .imc-seg{display:flex;background:var(--bg);border-radius:8px;padding:3px}
+    .imc-seg button{flex:1;border:0;background:none;padding:6px;border-radius:6px;font:inherit;font-weight:700;font-size:13px;color:var(--mt);cursor:pointer;white-space:nowrap}
+    .imc-seg button[aria-pressed="true"]{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+    .imc-itens{overflow-y:auto;flex:1;padding-bottom:12px}
+    .imc-vazio{padding:24px 16px;color:var(--mt);text-align:center}
+    .imc-vazio.erro{color:var(--no)}
+    .imc-det-vazio{color:var(--mt);padding:60px 0;text-align:center}
+    .imc-aviso{background:#FDF3E1;color:#7A4A00;padding:8px 16px;font-size:13px;border-bottom:1px solid var(--bd)}
+    [data-theme="dark"] .imc-aviso{background:rgba(245,158,11,.14);color:#fcd34d}
+    .imc-setor,.imc-pessoa{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;font:inherit;color:var(--tx);cursor:pointer}
+    .imc-setor{padding:9px 16px 9px 13px;font-weight:800}
+    .imc-pessoa{padding:6px 16px 6px 30px;font-size:14px}
+    .imc-setor:hover,.imc-pessoa:hover{background:var(--bg)}
+    .imc-setor:focus-visible,.imc-pessoa:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+    .imc-setor[aria-pressed="true"],.imc-pessoa[aria-pressed="true"]{background:var(--accent-claro);border-left-color:var(--accent)}
+    .imc-tot{color:var(--mt);font-variant-numeric:tabular-nums;font-weight:700;font-size:13px}
+    .imc-direita{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+    .imc-lista{overflow-y:auto;flex:0 1 42%;min-height:120px;border-bottom:1px solid var(--bd)}
+    .imc-lista table{width:100%;border-collapse:collapse;font-size:13.5px}
+    .imc-lista th{position:sticky;top:0;background:var(--card);text-align:left;color:var(--mt);font-size:12px;padding:8px 12px;border-bottom:1px solid var(--bd)}
+    .imc-lista td{padding:8px 12px;border-bottom:1px solid var(--bd)}
+    .imc-lista tr.imc-linha{cursor:pointer}
+    .imc-lista tr.imc-linha:hover{background:var(--bg)}
+    .imc-lista tr.imc-linha:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+    .imc-lista tr.imc-linha[aria-selected="true"]{background:var(--accent-claro)}
+    .imc-so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+    .imc-selo{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:800;color:#fff;background:var(--accent)}
+    .imc-selo.nd{background:none;color:var(--mt);font-weight:600;padding:0}
+    .imc-visor{flex:1 1 auto;min-height:280px;display:flex;flex-direction:column;padding:12px 16px;gap:8px}
+    .imc-barra{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mt);min-height:30px}
+    .imc-barra button{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:6px;padding:4px 12px;font:inherit;cursor:pointer}
+    .imc-barra button:disabled{opacity:.45;cursor:default}
+    .imc-corpo{flex:1;min-height:0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:auto}
+    .imc-corpo iframe{width:100%;height:100%;border:0;background:#fff}
+    .imc-corpo img{max-width:100%;max-height:100%;object-fit:contain}
+    @media (max-width:900px){.imc{grid-template-columns:1fr;height:auto}.imc-col{border-right:0;border-bottom:1px solid var(--bd);max-height:40vh}.imc-direita{overflow:visible}.imc-lista{flex:none;max-height:40vh}.imc-visor{min-height:60vh}}
     .sel-wrap{display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap}
     .rel-sel{background:var(--card);border:1.5px solid var(--bd);color:var(--tx);padding:9px 14px;border-radius:8px;font-size:13px;font-family:inherit;min-width:240px;cursor:pointer}
     .rel-sel:focus{outline:none;border-color:var(--accent)}
@@ -192,6 +238,11 @@
 
     <!-- Auditoria de Impressao -->
     <div class="rel-panel" id="panel-auditoria">
+      <div class="aud-modo" id="audModo" role="group" aria-label="Visualiza&ccedil;&atilde;o da auditoria" hidden>
+        <button type="button" data-modo="conteudo" aria-pressed="false">Conte&uacute;do das impress&otilde;es</button>
+        <button type="button" data-modo="registros" aria-pressed="true">Registros</button>
+      </div>
+      <div id="aud-registros">
       <div class="sel-wrap">
         <div class="rel-per">
           <button class="per-btn act" onclick="setPeriodoAuditoria(7,this)">7 dias</button>
@@ -206,6 +257,31 @@
         <button class="per-btn" onclick="carregarAuditoria()">Filtrar</button>
       </div>
       <div id="auditoria-content"><div class="empty-state">Carregando auditoria de impress&atilde;o...</div></div>
+      </div>
+
+      <!-- Conteudo das impressoes capturadas pelo PRINTSRV (somente quem tem a marca "ver o conteudo") -->
+      <div id="aud-conteudo" hidden>
+        <div id="imcStatus" class="imc-so-leitor" role="status" aria-live="polite"></div>
+        <div id="imcQuedas" aria-live="polite"></div>
+        <div class="imc">
+          <aside class="imc-col">
+            <div class="imc-topo">
+              <div class="imc-seg" id="imcPeriodo" role="group" aria-label="Per&iacute;odo">
+                <button type="button" data-d="7" aria-pressed="true">7 dias</button>
+                <button type="button" data-d="30" aria-pressed="false">30 dias</button>
+                <button type="button" data-d="90" aria-pressed="false">90 dias</button>
+              </div>
+              <input type="search" id="imcBusca" placeholder="Buscar usu&aacute;rio ou documento" aria-label="Buscar usu&aacute;rio ou documento" autocomplete="off">
+            </div>
+            <div class="imc-itens" id="imcSetores" aria-label="Setores e pessoas"><p class="imc-vazio">Carregando&hellip;</p></div>
+          </aside>
+          <section class="imc-direita" aria-label="Impress&otilde;es capturadas">
+            <div class="imc-aviso" id="imcLimite" role="status" hidden>Mostrando as 500 impress&otilde;es mais recentes. Refine pela pessoa ou pela busca.</div>
+            <div class="imc-lista" id="imcLista"></div>
+            <div class="imc-visor" id="imcVisor"><div class="imc-det-vazio">Escolha uma impress&atilde;o na lista para visualizar.</div></div>
+          </section>
+        </div>
+      </div>
     </div>
 
     <!-- Disponibilidade -->
@@ -387,7 +463,7 @@
     if (aba === 'impressoes'    && document.getElementById('sel-imp').value)   carregarImpressoes();
     if (aba === 'tinta'         && document.getElementById('sel-tinta').value) carregarTinta();
     if (aba === 'trocas')          carregarTrocasToner();
-    if (aba === 'auditoria')       carregarAuditoria();
+    if (aba === 'auditoria')       abrirAuditoria();
     if (aba === 'disponibilidade') carregarDisponibilidade();
     if (aba === 'estoque')         carregarEstoque();
   }
@@ -1257,6 +1333,189 @@
     } catch (e) {
       alert(e.message || 'Erro ao imprimir.');
     }
+  }
+
+  // ── Auditoria: Registros (todas as impressões do PRINTSRV) / Conteúdo (somente quem tem a marca) ──
+  let modoAuditoria = podeVerImpressoes() ? 'conteudo' : 'registros';
+  let registrosAuditoriaCarregados = false;
+
+  function abrirAuditoria() {
+    const seletor = document.getElementById('audModo');
+    seletor.hidden = !podeVerImpressoes();
+    if (!podeVerImpressoes()) modoAuditoria = 'registros';
+    seletor.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === modoAuditoria));
+    document.getElementById('aud-registros').hidden = modoAuditoria !== 'registros';
+    document.getElementById('aud-conteudo').hidden = modoAuditoria !== 'conteudo';
+    if (modoAuditoria === 'conteudo') ConteudoImpressoes.abrir();
+    else if (!registrosAuditoriaCarregados) { registrosAuditoriaCarregados = true; carregarAuditoria(); }
+  }
+
+  document.getElementById('audModo').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-modo]'); if (!b) return;
+    modoAuditoria = b.dataset.modo;
+    abrirAuditoria();
+  });
+
+  const ConteudoImpressoes = (() => {
+    const $ = id => document.getElementById(id);
+    const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
+    let iniciado = false;
+    let dias = 7, busca = '', setor = null, usuario = null, registros = [], selecionado = null;
+    let urlAtual = null, reqSet = 0, reqLista = 0, reqArq = 0, debounce = null;
+
+    const completo = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    const diaHora = iso => {
+      const d = new Date(iso);
+      return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    };
+    const hora = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const avisar = t => { $('imcStatus').textContent = t; };
+
+    function liberarArquivo() { if (urlAtual) { URL.revokeObjectURL(urlAtual); urlAtual = null; } }
+
+    function renderQuedas(quedas) {
+      $('imcQuedas').innerHTML = (quedas || []).map(q => {
+        const txt = q.fim
+          ? `PRINTSRV fora de ${diaHora(q.inicio)} a ${new Date(q.inicio).toDateString() === new Date(q.fim).toDateString() ? hora(q.fim) : diaHora(q.fim)}`
+          : `PRINTSRV fora desde ${diaHora(q.inicio)}`;
+        return `<div class="imc-aviso" role="status" style="border:1px solid var(--bd);border-radius:8px;margin-bottom:10px">${esc(txt)} — impressões desse período não foram capturadas</div>`;
+      }).join('');
+    }
+
+    async function carregarSetores() {
+      const box = $('imcSetores'), minha = ++reqSet;
+      try {
+        const r = await fetch('/api/impressoes/setores?dias=' + dias, { headers: authHeaders() });
+        const j = await r.json().catch(() => null);
+        if (minha !== reqSet) return;
+        if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
+        box.innerHTML = j.map(s => `
+          <button type="button" class="imc-setor" data-setor="${esc(s.setor)}" aria-pressed="${setor === s.setor && !usuario}"><span>${esc(s.setor)}</span><span class="imc-tot">${esc(s.total)}</span></button>
+          ${s.pessoas.map(p => `<button type="button" class="imc-pessoa" data-setor="${esc(s.setor)}" data-usuario="${esc(p.usuario)}" aria-pressed="${setor === s.setor && usuario === p.usuario}"><span>${esc(p.usuario)}</span><span class="imc-tot">${esc(p.total)}</span></button>`).join('')}
+        `).join('') || '<p class="imc-vazio">Nenhuma impressão capturada neste período.</p>';
+      } catch (e) {
+        console.error(e);
+        box.innerHTML = `<p class="imc-vazio erro">${esc(e.message)}</p>`;
+      }
+    }
+
+    async function carregarLista() {
+      const box = $('imcLista'), minha = ++reqLista;
+      const p = new URLSearchParams({ dias });
+      if (setor) p.set('setor', setor);
+      if (usuario) p.set('usuario', usuario);
+      if (busca) p.set('busca', busca);
+      try {
+        const r = await fetch('/api/impressoes?' + p, { headers: authHeaders() });
+        const j = await r.json().catch(() => null);
+        if (minha !== reqLista) return;
+        if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
+        registros = j.registros;
+        $('imcLimite').hidden = !j.truncado;
+        renderQuedas(j.quedas);
+        if (!registros.some(x => x.id === selecionado)) { selecionado = null; reqArq++; liberarArquivo(); renderVisorVazio(); }
+        renderLista();
+      } catch (e) {
+        console.error(e);
+        box.innerHTML = `<p class="imc-vazio erro">${esc(e.message)}</p>`;
+      }
+    }
+
+    function renderLista() {
+      const box = $('imcLista');
+      if (!registros.length) { box.innerHTML = '<p class="imc-vazio">Nenhuma impressão capturada neste período.</p>'; return; }
+      box.innerHTML = `<table><thead><tr><th>Data/hora</th><th>Usuário</th><th>Documento</th><th>Págs.</th><th>Impressora</th><th>Arquivo</th></tr></thead><tbody>` +
+        registros.map(x => {
+          const tem = Number(x.arquivos) > 0;
+          const selo = tem ? `<span class="imc-selo">${esc(String(x.tipo || '').toUpperCase())}</span>` : '<span class="imc-selo nd">conteúdo indisponível</span>';
+          return `<tr class="imc-linha" tabindex="0" data-id="${esc(x.id)}" aria-selected="${x.id === selecionado}">
+            <td>${esc(completo(x.impresso_em))}</td><td>${esc(x.usuario)}</td><td>${esc(x.documento)}</td><td>${esc(x.paginas ?? '–')}</td><td>${esc(x.impressora || '–')}</td><td>${selo}</td></tr>`;
+        }).join('') + '</tbody></table>';
+    }
+
+    function renderVisorVazio(msg) {
+      $('imcVisor').innerHTML = `<div class="imc-det-vazio">${esc(msg || 'Escolha uma impressão na lista para visualizar.')}</div>`;
+    }
+
+    async function abrirImpressao(id, n = 1, foco = null) {
+      const x = registros.find(r => String(r.id) === String(id));
+      if (!x) return;
+      selecionado = x.id;
+      document.querySelectorAll('#imcLista tr.imc-linha').forEach(tr => tr.setAttribute('aria-selected', tr.dataset.id === String(x.id)));
+      const visor = $('imcVisor'), minha = ++reqArq;
+      liberarArquivo();
+      const total = Number(x.arquivos) || 0;
+      if (!total) { renderVisorVazio('Conteúdo indisponível para esta impressão.'); avisar('Conteúdo indisponível para esta impressão.'); return; }
+      renderVisorVazio('Carregando…'); avisar('Carregando…');
+      try {
+        const r = await fetch(`/api/impressoes/${encodeURIComponent(id)}/arquivo/${n}`, { headers: authHeaders() });
+        if (!r.ok) throw new Error(r.status === 404 ? 'Arquivo não encontrado.' : 'Erro ao carregar o arquivo (HTTP ' + r.status + ').');
+        const blob = await r.blob();
+        if (minha !== reqArq) return;
+        urlAtual = URL.createObjectURL(blob);
+        const jpg = String(x.tipo).toLowerCase() === 'jpg';
+        visor.innerHTML = `
+          <div class="imc-barra"><b>${esc(x.documento)}</b>
+            ${jpg && total > 1 ? `<span style="margin-left:auto"></span><button type="button" id="imcAnt" aria-label="Página anterior" ${n <= 1 ? 'disabled' : ''}>◀</button><span>Página ${n} de ${total}</span><button type="button" id="imcProx" aria-label="Próxima página" ${n >= total ? 'disabled' : ''}>▶</button>` : ''}
+          </div>
+          <div class="imc-corpo">${jpg ? `<img src="${urlAtual}" alt="Página ${n} de ${total} do documento">` : `<iframe src="${urlAtual}" title="Documento impresso"></iframe>`}</div>`;
+        $('imcAnt')?.addEventListener('click', () => abrirImpressao(id, n - 1, 'imcAnt'));
+        $('imcProx')?.addEventListener('click', () => abrirImpressao(id, n + 1, 'imcProx'));
+        if (foco) { const alvo = $(foco); const outro = $(foco === 'imcAnt' ? 'imcProx' : 'imcAnt'); (alvo && !alvo.disabled ? alvo : outro)?.focus(); }
+        avisar(total > 1 ? `Página ${n} de ${total}` : 'Documento carregado');
+      } catch (e) {
+        if (minha !== reqArq) return;
+        console.error(e);
+        visor.innerHTML = `<div class="imc-det-vazio" style="color:var(--no)">${esc(e.message)}</div>`; avisar(e.message);
+      }
+    }
+
+    function recarregar() { carregarSetores(); carregarLista(); }
+
+    function iniciar() {
+      $('imcPeriodo').addEventListener('click', ev => {
+        const bt = ev.target.closest('button[data-d]'); if (!bt) return;
+        dias = Number(bt.dataset.d);
+        ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === bt));
+        recarregar();
+      });
+      $('imcBusca').addEventListener('input', ev => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => { busca = ev.target.value.trim(); carregarLista(); }, 300);
+      });
+      $('imcSetores').addEventListener('click', ev => {
+        const b = ev.target.closest('.imc-setor, .imc-pessoa'); if (!b) return;
+        const s = b.dataset.setor, u = b.dataset.usuario || null;
+        if (setor === s && usuario === u) { setor = null; usuario = null; } else { setor = s; usuario = u; }
+        recarregar();
+      });
+      $('imcLista').addEventListener('click', ev => {
+        const tr = ev.target.closest('tr.imc-linha'); if (tr) abrirImpressao(tr.dataset.id);
+      });
+      $('imcLista').addEventListener('keydown', ev => {
+        const tr = ev.target.closest('tr.imc-linha'); if (!tr) return;
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrirImpressao(tr.dataset.id); }
+        else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          const prox = ev.key === 'ArrowDown' ? tr.nextElementSibling : tr.previousElementSibling;
+          if (prox?.classList.contains('imc-linha')) { ev.preventDefault(); prox.focus(); }
+        }
+      });
+      window.addEventListener('pagehide', liberarArquivo);
+    }
+
+    // Primeira abertura: liga os eventos e carrega; nas seguintes, atualiza a lista.
+    function abrir() {
+      if (!iniciado) { iniciado = true; iniciar(); }
+      recarregar();
+    }
+
+    return { abrir };
+  })();
+
+  // Link direto (ex.: impressoes.html antiga redireciona para relatorios.html#auditoria)
+  if (location.hash === '#auditoria') {
+    const aba = [...document.querySelectorAll('.rel-tab')].find(b => (b.getAttribute('onclick') || '').includes("'auditoria'"));
+    if (aba) mudarAba('auditoria', aba);
   }
 
   carregarLista().then(() => {
