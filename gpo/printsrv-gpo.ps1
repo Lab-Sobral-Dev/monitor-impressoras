@@ -387,6 +387,18 @@ if ($Modo -eq 'Trocar') {
             if ($falhou) { $contTrocar[$chave] = @{ Falhas = [int]$c.Falhas + 1; Ultima = $agoraDt.ToString('yyyy-MM-dd HH:mm:ss') } }
         }
     }
+    # Copia com nome de fila (o Windows a criou numa troca) ao lado da impressora de sempre, na mesma porta:
+    # remove a copia e passa o "padrao" dos usuarios para a de sempre.
+    foreach ($d in @(Get-OrfasDuplicadas)) {
+        try {
+            if (-not (Test-PodeMexer -Trabalhos (Get-QtdTrabalhos $d.Orfa))) { continue }
+            $sidsOrfa = @(Get-SidsComPadrao $d.Orfa)
+            if (Remove-ImpressoraConfirmada -Nome $d.Orfa) {
+                if ($sidsOrfa.Count) { Set-PadraoDosSids -Sids $sidsOrfa -Nome $d.Outra -Log { param($m) Write-Log $m } }
+                Write-Evento 202 "$($d.Orfa) removida: era copia de '$($d.Outra)' (mesma fila do PRINTSRV, criada pelo Windows numa troca)."
+            }
+        } catch { Write-Log "aviso: copia $($d.Orfa) nao removida: $_" }
+    }
     try { Save-EstadoTrocar -Caminho $TrocarEstadoArq -Contadores $contTrocar } catch { Write-Log "aviso: $TrocarEstadoArq nao gravado: $_" }
     Write-Relatorio
     try {

@@ -290,8 +290,30 @@ function Invoke-AdotarOrfa {
     $orfa = Get-ImpressoraOrfaDaFila -Url $Url -Exceto $Nome
     if (-not $orfa) { return $false }
     if (Get-Printer -Name $Nome -ErrorAction SilentlyContinue) { return $false }
-    try { Rename-Printer -Name $orfa -NewName $Nome -ErrorAction Stop } catch { return $false }
+    try { Rename-Printer -Name $orfa -NewName $Nome -ErrorAction Stop }
+    catch {
+        # Rename-Printer falha em impressora IPP como o Remove-Printer (0x8007000d); o WMI antigo renomeia.
+        try {
+            $filtro = "Name='{0}'" -f ($orfa.Replace('', '\').Replace("'", "'"))
+            $ci = Get-CimInstance -ClassName Win32_Printer -Filter $filtro -ErrorAction Stop
+            $null = Invoke-CimMethod -InputObject $ci -MethodName RenamePrinter -Arguments @{ NewPrinterName = $Nome } -ErrorAction Stop
+        } catch { return $false }
+    }
     return [bool](Get-Printer -Name $Nome -ErrorAction SilentlyContinue)
+}
+
+function Get-OrfasDuplicadas {
+    # Impressoras com nome de fila (IPP moderno no PRINTSRV) cuja porta tambem e usada por outra impressora:
+    # copias da mesma fila que sobraram de trocas. Devolve @{ Orfa; Outra }.
+    $todas = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_ })
+    $saida = @()
+    foreach ($p in $todas) {
+        if ([string]$p.PortName -notlike 'WSD-*') { continue }
+        if ((Get-UrlIppModerno -PortaNome $p.PortName) -ne ($PRINTSRV_BASE + [string]$p.Name)) { continue }
+        $outra = @($todas | Where-Object { $_.Name -ne $p.Name -and $_.PortName -eq $p.PortName }) | Select-Object -First 1
+        if ($outra) { $saida += @{ Orfa = [string]$p.Name; Outra = [string]$outra.Name } }
+    }
+    return $saida
 }
 
 function Remove-ImpressoraConfirmada {
@@ -836,4 +858,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

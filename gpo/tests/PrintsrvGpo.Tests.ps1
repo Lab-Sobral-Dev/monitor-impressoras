@@ -1062,3 +1062,21 @@ Describe 'Impressora criada com o nome da fila (orfa)' {
         $global:O.Nome | Should Be 'Canon DT'
     }
 }
+
+Describe 'Copia com nome de fila ao lado da impressora de sempre' {
+    Mock -ModuleName PrintsrvGpo Get-UrlIppModerno { if ($PortaNome -eq 'WSD-1') { 'http://192.86.221.216:631/printers/qualidade' } elseif ($PortaNome -eq 'WSD-2') { 'http://192.86.221.216:631/printers/rh' } else { '' } }
+    It 'acha a copia que divide a porta com outra' {
+        Mock -ModuleName PrintsrvGpo Get-Printer { @(
+            [pscustomobject]@{ Name = 'qualidade'; PortName = 'WSD-1' },
+            [pscustomobject]@{ Name = 'Canon DT'; PortName = 'WSD-1' },
+            [pscustomobject]@{ Name = 'rh'; PortName = 'WSD-2' }) }
+        $r = @(Get-OrfasDuplicadas)
+        $r.Count | Should Be 1
+        $r[0].Orfa | Should Be 'qualidade'
+        $r[0].Outra | Should Be 'Canon DT'
+    }
+    It 'copia sozinha na porta nao e duplicada' {
+        Mock -ModuleName PrintsrvGpo Get-Printer { @([pscustomobject]@{ Name = 'rh'; PortName = 'WSD-2' }) }
+        @(Get-OrfasDuplicadas).Count | Should Be 0
+    }
+}
