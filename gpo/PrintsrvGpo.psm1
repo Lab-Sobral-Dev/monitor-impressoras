@@ -444,11 +444,24 @@ function Invoke-RecriarImpressora {
         [Parameter(Mandatory)][string]$DriverAntigo,
         [Parameter(Mandatory)][string]$PortaAntiga,
         [string]$IpAntigo = '',
-        [int]$EsperaSegundos = 15
+        [int]$EsperaSegundos = 15,
+        [int]$EsperaModernoSegundos = 45
     )
-    return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
-        -Alvo @{ Tipo = 'ipp'; Url = $Url; Moderno = (Test-IppModernoDisponivel) } `
-        -Volta @{ Tipo = 'porta'; Driver = $DriverAntigo; Porta = $PortaAntiga; Ip = $IpAntigo }
+    $original = @{ Tipo = 'porta'; Driver = $DriverAntigo; Porta = $PortaAntiga; Ip = $IpAntigo }
+    if (-not (Test-IppModernoDisponivel)) {
+        return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
+            -Alvo @{ Tipo = 'ipp'; Url = $Url; Moderno = $false } -Volta $original
+    }
+    # IPP moderno; se falhar, a porta de internet antiga do PRINTSRV (sempre funcionou: fica capturada, so com
+    # Orientacao, e a proxima execucao tenta o moderno de novo); so entao o original. A porta WSD original
+    # some junto com a impressora e nao pode ser recriada: voltar direto a ela deixava a impressora AUSENTE.
+    $espera = [Math]::Max($EsperaSegundos, $EsperaModernoSegundos)
+    $r = Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $espera `
+        -Alvo @{ Tipo = 'ipp'; Url = $Url; Moderno = $true } `
+        -Volta @{ Tipo = 'ipp'; Url = $Url; Moderno = $false } -Reserva $original
+    if ($r -eq 'revertido') { return 'ok' }
+    if ($r -eq 'reserva') { return 'revertido' }
+    return $r
 }
 
 function Invoke-DesfazerImpressora {

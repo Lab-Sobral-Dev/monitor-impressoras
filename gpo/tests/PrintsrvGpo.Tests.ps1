@@ -981,9 +981,15 @@ Describe 'Recriacao pelo IPP moderno (com mocks)' {
 
     It 'troca nova usa Add-Printer -IppURL' {
         $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $true; AntigaOk = $true }
-        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo 'D' -PortaAntiga '1.2.3.4' -IpAntigo '1.2.3.4' -EsperaSegundos 1 | Should Be 'ok'
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo 'D' -PortaAntiga '1.2.3.4' -IpAntigo '1.2.3.4' -EsperaSegundos 1 -EsperaModernoSegundos 1 | Should Be 'ok'
         Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 1 -ParameterFilter { $IppURL -eq 'http://192.86.221.216:631/printers/rh' }
         $global:M.Moderna | Should Be $true
+    }
+    It 'troca nova: se o moderno falha, fica no PRINTSRV pela porta antiga (nao volta a original)' {
+        $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $false; AntigaOk = $true }
+        Invoke-RecriarImpressora -Nome 'ZZ' -Url $url -DriverAntigo 'D' -PortaAntiga 'WSD-9' -IpAntigo '1.2.3.4' -EsperaSegundos 1 -EsperaModernoSegundos 1 | Should Be 'ok'
+        $global:M.Existe | Should Be $true
+        $global:M.Moderna | Should Be $false
     }
     It 'atualizar: porta antiga vira IPP moderno' {
         $global:M = @{ Existe = $true; Moderna = $false; ModernaOk = $true; AntigaOk = $true }
