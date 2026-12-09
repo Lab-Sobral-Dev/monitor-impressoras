@@ -185,7 +185,7 @@ while IFS= read -r linha || [ -n "$linha" ]; do
   # (print-color-mode=monochrome) e tudo saía preto e branco. Falha aqui só avisa.
   if [ "$DRY" != "1" ] && grep -q '^\*ColorDevice: True' "$PPD_DIR/$fila.ppd" 2>/dev/null; then
     cor="-o print-color-mode-default=color"
-    grep -q '^\*ColorModel RGB/' "$PPD_DIR/$fila.ppd" 2>/dev/null && cor="$cor -o ColorModel=RGB"
+    grep -Eq '^\*ColorModel RGB[/:]' "$PPD_DIR/$fila.ppd" 2>/dev/null && cor="$cor -o ColorModel=RGB"
     # shellcheck disable=SC2086
     executar lpadmin -p "$fila" $cor || echo "  $fila: aviso: não consegui pôr colorido como padrão: $ERRO"
   fi
