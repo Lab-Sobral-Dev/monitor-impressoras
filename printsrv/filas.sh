@@ -7,6 +7,7 @@ set -u
 CONF="${1:-$(dirname "$0")/filas.conf}"
 DRY="${FILAS_DRY:-0}"
 CUPSD_CONF="${FILAS_CUPSD_CONF:-/etc/cups/cupsd.conf}"
+PPD_DIR="${FILAS_PPD_DIR:-/etc/cups/ppd}"
 ok=0
 falhou=0
 
@@ -179,6 +180,14 @@ while IFS= read -r linha || [ -n "$linha" ]; do
     desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
     continue
+  fi
+  # Impressora colorida: colorido como padrão. O IPP Everywhere da Canon MF650C vem com cinza
+  # (print-color-mode=monochrome) e tudo saía preto e branco. Falha aqui só avisa.
+  if [ "$DRY" != "1" ] && grep -q '^\*ColorDevice: True' "$PPD_DIR/$fila.ppd" 2>/dev/null; then
+    cor="-o print-color-mode-default=color"
+    grep -q '^\*ColorModel RGB/' "$PPD_DIR/$fila.ppd" 2>/dev/null && cor="$cor -o ColorModel=RGB"
+    # shellcheck disable=SC2086
+    executar lpadmin -p "$fila" $cor || echo "  $fila: aviso: não consegui pôr colorido como padrão: $ERRO"
   fi
   if ! executar cupsenable "$fila"; then
     echo "FALHOU $fila: cupsenable: $ERRO"
