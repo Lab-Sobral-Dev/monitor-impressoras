@@ -211,6 +211,12 @@ function Invoke-Recuperacao {
     if ($bk.Count -eq 0) { return }
     try { $nomes = @(Get-Printer -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { Write-Log "aviso: recuperacao pulada, Get-Printer falhou: $_"; return }
     foreach ($b in @(Get-ImpressorasARecuperar -Backup $bk -Existentes $nomes -Filtro $SomenteNomes)) {
+        # O Windows pode ter criado a impressora com o nome da fila (IPP moderno, no PRINTSRV): ela vira esta.
+        if ($b.Fila) {
+            $adotada = $false
+            try { $adotada = Invoke-AdotarOrfa -Nome ([string]$b.Nome) -Url ($PRINTSRV_BASE + [string]$b.Fila) } catch { }
+            if ($adotada) { Write-Evento 290 "$($b.Nome) recuperada: a impressora '$($b.Fila)' (IPP moderno no PRINTSRV) foi renomeada para o nome antigo." 'Warning'; continue }
+        }
         $ok = $false
         try { $ok = Invoke-RecuperarDoBackup -Entrada $b } catch { Write-Log "erro ao recuperar $($b.Nome): $_" }
         if ($ok) { Write-Evento 290 "$($b.Nome) recriada a partir do backup (driver '$($b.Driver)', porta '$($b.Porta)'): a impressora tinha sumido." 'Warning' }

@@ -1029,3 +1029,36 @@ Describe 'Segunda impressora na mesma fila (IPP moderno)' {
         Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0 -ParameterFilter { $IppURL }
     }
 }
+
+Describe 'Impressora criada com o nome da fila (orfa)' {
+    $url = 'http://192.86.221.216:631/printers/qualidade'
+    Mock -ModuleName PrintsrvGpo Get-UrlIppModerno { if ($PortaNome -eq 'WSD-1') { 'http://192.86.221.216:631/printers/qualidade' } else { '' } }
+    Mock -ModuleName PrintsrvGpo Rename-Printer { $global:O.Nome = $NewName }
+    Mock -ModuleName PrintsrvGpo Add-Printer { }
+    Mock -ModuleName PrintsrvGpo Get-Printer {
+        $l = @([pscustomobject]@{ Name = $global:O.Nome; PortName = $global:O.Porta; DriverName = 'Microsoft IPP Class Driver' })
+        if ($Name) { return @($l | Where-Object { $_.Name -eq $Name }) | Select-Object -First 1 }
+        return $l
+    }
+    It 'acha a orfa no IPP moderno da mesma URL' {
+        $global:O = @{ Nome = 'qualidade'; Porta = 'WSD-1' }
+        Get-ImpressoraOrfaDaFila -Url $url -Exceto 'Canon DT' | Should Be 'qualidade'
+    }
+    It 'ignora impressora com nome de fila fora do IPP moderno' {
+        $global:O = @{ Nome = 'qualidade'; Porta = 'IP_1.2.3.4' }
+        Get-ImpressoraOrfaDaFila -Url $url -Exceto 'Canon DT' | Should Be ''
+        Invoke-AdotarOrfa -Nome 'Canon DT' -Url $url | Should Be $false
+        Assert-MockCalled -ModuleName PrintsrvGpo Rename-Printer -Times 0
+    }
+    It 'adota: renomeia para o nome antigo' {
+        $global:O = @{ Nome = 'qualidade'; Porta = 'WSD-1' }
+        Invoke-AdotarOrfa -Nome 'Canon DT' -Url $url | Should Be $true
+        $global:O.Nome | Should Be 'Canon DT'
+    }
+    It 'na troca, adota a orfa em vez de criar outra' {
+        $global:O = @{ Nome = 'qualidade'; Porta = 'WSD-1' }
+        InModuleScope PrintsrvGpo { New-ImpressoraComoAlvo -Nome 'Canon DT' -Alvo @{ Tipo = 'ipp'; Url = 'http://192.86.221.216:631/printers/qualidade'; Moderno = $true } -EsperaSegundos 1 } | Should Be $true
+        Assert-MockCalled -ModuleName PrintsrvGpo Add-Printer -Times 0
+        $global:O.Nome | Should Be 'Canon DT'
+    }
+}
