@@ -848,7 +848,16 @@ function Get-EnderecoDaPorta {
         if ($Monitor -eq 'Canon MFNP Port') { $ip = ConvertFrom-EnderecoMfnp $reg.TargetAddress; $mac = [string]$reg.TargetMAC }
         else { $ip = [string]$reg.IpAddress; $mac = [string]$reg.MacAddress }
     }
+    $doNome = $false
+    if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -and $Monitor -eq 'EpsonNet Print Port' -and $PortaNome -match '^(\d{1,3}(\.\d{1,3}){3}):') {
+        # EpsonNet sem IP no registro, porta nomeada 'IP:MODELO' (ex.: '192.86.221.8:WF-C5790 SERIES')
+        $ip = $Matches[1]; $doNome = $true
+    }
     if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { $r.Motivo = 'ip da porta nao encontrado'; return $r }
+    if ($doNome -and $IpsDoMapa -contains $ip -and -not (Get-MacNoIp -Ip $ip)) {
+        # IP so do nome da porta (sem MAC para conferir): exige o equipamento respondendo agora
+        $r.Motivo = "equipamento nao respondeu em $ip; ip da porta nao confirmado"; return $r
+    }
     if ($IpsDoMapa -contains $ip -and ($mac -replace '[^0-9A-Fa-f]', '').Length -eq 12) {
         $atual = Get-MacNoIp -Ip $ip
         if (-not $atual) { $r.Motivo = "equipamento nao respondeu em $ip; ip da porta nao confirmado"; return $r }

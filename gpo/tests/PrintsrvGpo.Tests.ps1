@@ -819,6 +819,32 @@ Describe 'Get-EnderecoDaPorta' {
             $e.Motivo | Should Be 'ip da porta nao encontrado'
         }
     }
+    Context 'EpsonNet sem IP no registro, IP no nome da porta' {
+        Mock Get-RegistroPorta -ModuleName PrintsrvGpo { [pscustomobject]@{ IpAddress = ''; MacAddress = '' } }
+        It 'usa o IP do nome quando o equipamento responde' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '64-EB-8C-AD-9A-2B' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome '192.86.221.99:WF-C5790 SERIES' -Monitor 'EpsonNet Print Port' -IpsDoMapa $ips
+            $e.Host | Should Be '192.86.221.99'
+            $e.Motivo | Should Be ''
+        }
+        It 'nao troca se o IP do mapa nao responde' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '' }
+            $e = Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome '192.86.221.99:WF-C5790 SERIES' -Monitor 'EpsonNet Print Port' -IpsDoMapa $ips
+            $e.Host | Should Be ''
+            $e.Motivo | Should Match 'nao respondeu'
+        }
+        It 'IP fora do mapa: devolve o IP (decisao ignora depois)' {
+            Mock Get-MacNoIp -ModuleName PrintsrvGpo { '' }
+            (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome '192.86.221.96:WF-C5790 SERIES' -Monitor 'EpsonNet Print Port' -IpsDoMapa $ips).Host | Should Be '192.86.221.96'
+        }
+        It 'nome sem IP: motivo' {
+            (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome 'EP7800A1:WF-C5810 SERIES' -Monitor 'EpsonNet Print Port' -IpsDoMapa $ips).Motivo | Should Be 'ip da porta nao encontrado'
+        }
+        It 'so vale para EpsonNet' {
+            Mock Get-RegistroPorta -ModuleName PrintsrvGpo { $null }
+            (Get-EnderecoDaPorta -NomeImpressora 'a' -PortaNome '192.86.221.99:X' -Monitor 'Canon MFNP Port' -IpsDoMapa $ips).Motivo | Should Be 'ip da porta nao encontrado'
+        }
+    }
     Context 'WSD' {
         It 'usa o IP do dispositivo presente' {
             Mock Get-IpWsdDaImpressora -ModuleName PrintsrvGpo { '192.86.221.99' }
