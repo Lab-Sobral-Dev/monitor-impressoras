@@ -9,11 +9,12 @@ function novoBanco(linhas) {
     const db = new sqlite3.Database(':memory:');
     return new Promise((resolve, reject) => {
         db.serialize(() => {
-            db.run(`CREATE TABLE impressoras (id INTEGER PRIMARY KEY, nome TEXT, ip TEXT, modelo TEXT, numero_serie TEXT, localizacao TEXT)`);
+            db.run(`CREATE TABLE impressoras (id INTEGER PRIMARY KEY, nome TEXT, ip TEXT, modelo TEXT, numero_serie TEXT, localizacao TEXT, comunidade TEXT, tipo TEXT, material TEXT, conexao TEXT)`);
             for (const t of ['historico_tinta', 'historico_paginas', 'historico_status', 'trocas_toner']) {
                 db.run(`CREATE TABLE ${t} (impressora_id INTEGER)`);
                 for (const l of linhas) db.run(`INSERT INTO ${t} (impressora_id) VALUES (?)`, [l[0]]);
             }
+            db.run(`CREATE TABLE impressoes_conteudo (ip_destino TEXT)`);
             for (const l of linhas) db.run('INSERT INTO impressoras (id, nome, ip, modelo, numero_serie, localizacao) VALUES (?,?,?,?,?,?)', [...l, l[5] ?? l[1]]);
             db.run('SELECT 1', err => err ? reject(err) : resolve(db));
         });
@@ -85,5 +86,18 @@ describe('correções de cadastro na inicialização', () => {
             [16, 'Outra', '192.86.221.99', 'HP LaserJet', null],
         ]));
         expect(rows.map(r => r.ip)).toEqual(['192.86.221.101', '192.86.221.99']);
+    });
+
+    test('cadastra a GX7010 do .210 no Físico-Químico quando falta e padroniza o nome do setor', async () => {
+        const db = await novoBanco([[9, 'Fisico-quimico', '192.86.221.92', 'Canon GX6000 series 3.010', null]]);
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 0 }]);
+        await consultar(db, "INSERT INTO impressoes_conteudo (ip_destino) VALUES ('192.86.221.210')");
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT ip, modelo, localizacao, conexao FROM impressoras WHERE ip = '192.86.221.210'"))
+            .toEqual([{ ip: '192.86.221.210', modelo: 'Canon GX7010', localizacao: 'Físico-Químico', conexao: 'rede' }]);
+        expect(await consultar(db, 'SELECT localizacao FROM impressoras WHERE id = 9')).toEqual([{ localizacao: 'Físico-Químico' }]);
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 1 }]);
     });
 });

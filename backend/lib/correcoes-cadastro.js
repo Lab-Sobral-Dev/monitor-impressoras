@@ -42,6 +42,19 @@ const CORRECOES = [
             `DELETE FROM impressoras WHERE id IN (${WF_C5810})`,
         ],
     },
+    {
+        // 09/12/2026: a GX7010 do .210 tinha saído do cadastro e as impressões da fila fisico-quimico
+        // apareciam em "Sem setor" na Auditoria. Só no banco que já capturou impressões para o .210 (a produção).
+        descricao: 'GX7010 do Físico-Químico (.210) cadastrada',
+        sql: `INSERT INTO impressoras (nome, ip, modelo, localizacao, comunidade, tipo, material, numero_serie, conexao)
+              SELECT 'Canon', '192.86.221.210', 'Canon GX7010', 'Físico-Químico', 'public', 'Colorido', 'Tinta', 'KNDX02348', 'rede'
+              WHERE NOT EXISTS (SELECT 1 FROM impressoras WHERE ip = '192.86.221.210')
+                AND EXISTS (SELECT 1 FROM impressoes_conteudo WHERE ip_destino = '192.86.221.210')`,
+    },
+    {
+        descricao: 'setor "Fisico-quimico" escrito como "Físico-Químico"',
+        sql: `UPDATE impressoras SET localizacao = 'Físico-Químico' WHERE localizacao = 'Fisico-quimico'`,
+    },
 ];
 
 // Enfileira as correções no db (use dentro de db.serialize para manter a ordem).
