@@ -294,7 +294,7 @@ function Invoke-AdotarOrfa {
     catch {
         # Rename-Printer falha em impressora IPP como o Remove-Printer (0x8007000d); o WMI antigo renomeia.
         try {
-            $filtro = "Name='{0}'" -f ($orfa.Replace('', '\').Replace("'", "'"))
+            $filtro = "Name='{0}'" -f ($orfa.Replace('\', '\\').Replace("'", "\'"))
             $ci = Get-CimInstance -ClassName Win32_Printer -Filter $filtro -ErrorAction Stop
             $null = Invoke-CimMethod -InputObject $ci -MethodName RenamePrinter -Arguments @{ NewPrinterName = $Nome } -ErrorAction Stop
         } catch { return $false }
