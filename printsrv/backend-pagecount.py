@@ -92,12 +92,20 @@ def esperar_contador(host, antes):
 def contar_em_segundo_plano(host, antes, printer, user, job_id, copias, titulo):
     """Sem contagem pelo documento (Canon UFR II/IVEC...): o SNMP é lido num processo filho,
     para a fila não ficar parada esperando o contador da impressora. O backend sai na hora."""
-    if os.fork() != 0:
+    filho = os.fork()
+    if filho != 0:
+        os.waitpid(filho, 0)  # o filho sai logo depois de criar o neto: sem processo zumbi
         return
     try:
         os.setsid()
         if os.fork() != 0:
             os._exit(0)
+        # O CUPS só encerra o trabalho quando a entrada/saída padrão e os canais do backend
+        # (3 e 4) fecham: o neto não pode ficar com nenhum deles aberto.
+        nulo = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nulo, fd)
+        os.closerange(3, 65536)
         registrar_job_pages(printer, user, job_id, copias, esperar_contador(host, antes), titulo)
     finally:
         os._exit(0)

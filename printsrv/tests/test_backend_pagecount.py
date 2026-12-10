@@ -65,3 +65,32 @@ class PagecountTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SegundoPlanoTest(unittest.TestCase):
+    """O processo que espera o SNMP não pode herdar as saídas do backend: o CUPS só encerra o
+    trabalho quando todas fecham, e a fila ficaria parada até 5 minutos."""
+
+    def test_neto_solta_entrada_saida_e_canais_do_cups(self):
+        chamadas = []
+        with mock.patch.object(pc.os, 'fork', side_effect=[0, 0], create=True), \
+             mock.patch.object(pc.os, 'setsid', create=True), \
+             mock.patch.object(pc.os, 'open', return_value=99), \
+             mock.patch.object(pc.os, 'dup2', side_effect=lambda a, b: chamadas.append(('dup2', a, b))), \
+             mock.patch.object(pc.os, 'closerange', side_effect=lambda a, b: chamadas.append(('closerange', a))), \
+             mock.patch.object(pc, 'esperar_contador', return_value=5), \
+             mock.patch.object(pc, 'registrar_job_pages') as reg, \
+             mock.patch.object(pc.os, '_exit', side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                pc.contar_em_segundo_plano('192.86.221.99', 100, 'q', 'u', '1', '1', 't')
+        self.assertEqual([c for c in chamadas if c[0] == 'dup2'], [('dup2', 99, 0), ('dup2', 99, 1), ('dup2', 99, 2)])
+        self.assertIn(('closerange', 3), chamadas)
+        reg.assert_called_once_with('q', 'u', '1', '1', 5, 't')
+
+    def test_pai_volta_na_hora(self):
+        with mock.patch.object(pc.os, 'fork', return_value=1234, create=True), \
+             mock.patch.object(pc.os, 'waitpid') as espera, \
+             mock.patch.object(pc, 'esperar_contador') as conta:
+            pc.contar_em_segundo_plano('192.86.221.99', 100, 'q', 'u', '1', '1', 't')
+        conta.assert_not_called()
+        espera.assert_called_once_with(1234, 0)

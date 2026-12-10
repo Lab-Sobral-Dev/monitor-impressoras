@@ -83,3 +83,21 @@ Para parar o contêiner de propósito, rode antes `sudo systemctl stop printsrv-
     ```
     sudo docker exec printserver supervisorctl stop cupsd
     ```
+
+
+## Filas `-driver` (driver original no PC), 10/12/2026
+
+- Uma fila crua por impressora (`<fila>-driver;pagecount://<ip>:9100;raw` no `filas.conf`): o PC usa o driver
+  do fabricante e a porta `http://192.86.221.216:631/printers/<fila>-driver`; a fila só repassa para a 9100.
+- Contagem (`backend-pagecount.py` + `captura_contagem.py`): PCL/PCL XL (GhostPCL `gpcl6`) e PostScript/PDF
+  (Ghostscript) contam pelo próprio documento; o resto (UFR II, IVEC, ESC/P-R) pelo contador SNMP, lido em
+  segundo plano para a fila não parar.
+- Conteúdo para a Auditoria: PCL e PostScript viram PDF (`captura_conversao.py`).
+- `gpcl6` 10.08.1 compilado do código-fonte oficial (estágio `gpcl6` do Dockerfile). No contêiner já em uso
+  foi instalado assim: `docker build --target gpcl6 -t printsrv-gpcl6:10.08.1 .`, `docker create` + `docker cp`
+  de `/usr/local/bin/gpcl6` para o contêiner `printserver`.
+- Implantação de 10/12: backup em `~/printserver/backup-20261210/` (tgz de `/etc/cups`, backends e `/opt`),
+  arquivos por `docker cp`, `supervisorctl restart captura_worker`, filas criadas com um conf temporário só
+  com as linhas `-driver`.
+- Testar sem papel: fila temporária `teste-driver;pagecount://127.0.0.1:9199;raw` e um receptor TCP no
+  contêiner; conferir `job_pages.log` e `/var/spool/captura/prontos`; depois `lpadmin -x teste-driver`.

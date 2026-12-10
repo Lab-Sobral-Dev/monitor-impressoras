@@ -82,3 +82,12 @@ class ContarPaginasTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ProgramaParaTest(unittest.TestCase):
+    def test_procura_tambem_em_usr_local_bin(self):
+        # O CUPS roda o backend com um PATH sem /usr/local/bin, onde fica o gpcl6 compilado.
+        with mock.patch.dict(os.environ, {'PATH': '/usr/lib/cups/filter:/usr/bin:/bin'}), \
+             mock.patch.object(cc.shutil, 'which', return_value='/usr/local/bin/gpcl6') as which:
+            self.assertEqual(cc.programa_para('pcl'), '/usr/local/bin/gpcl6')
+        self.assertIn('/usr/local/bin', which.call_args.kwargs['path'].split(os.pathsep))

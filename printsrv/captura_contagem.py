@@ -4,6 +4,7 @@ Usado pelo backend `pagecount` (contagem da fila -driver) e pela conversão da c
 Só PCL, PCL XL, PostScript e PDF são entendidos; o resto (UFR II, IVEC, ESC/P-R...) devolve None
 e quem chamou cai para o contador SNMP da impressora.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -34,7 +35,11 @@ def detectar_linguagem(cabecalho):
 def programa_para(linguagem):
     """Executável do Ghostscript/GhostPCL que lê a linguagem, ou None se não está instalado."""
     nome = _PROGRAMA.get(linguagem)
-    return shutil.which(nome) if nome else None
+    if not nome:
+        return None
+    # O CUPS roda os backends com um PATH próprio, sem /usr/local/bin (onde fica o gpcl6 compilado).
+    caminho = os.pathsep.join([os.environ.get('PATH', ''), '/usr/local/bin', '/usr/bin'])
+    return shutil.which(nome, path=caminho)
 
 
 def contar_paginas(caminho, tempo_maximo=20):
