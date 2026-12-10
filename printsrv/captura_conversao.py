@@ -1,4 +1,4 @@
-"""Converte o documento capturado (PDF/PCLm, PWG-raster ou JPEG) em 1.pdf ou 1.jpg, 2.jpg...
+"""Converte o documento capturado (PDF/PCLm, PWG-raster, JPEG, PostScript ou PCL) em 1.pdf ou 1.jpg, 2.jpg...
 
 Só depende de Python 3 e Pillow. O PWG-raster segue a PWG 5102.4 (raster CUPS v2,
 big-endian): sincronia `RaS2` e, por página, cabeçalho de 1796 bytes + bitmap comprimido.
@@ -14,10 +14,13 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import tempfile
 from collections import namedtuple
 
 from PIL import Image
+
+from captura_contagem import contar_paginas, detectar_linguagem, programa_para
 
 TAMANHO_CABECALHO = 1796
 DPI_ALVO = 150
@@ -29,6 +32,7 @@ TAMANHO_BLOCO = 1024 * 1024
 LINHAS_FAIXA = 256
 QUALIDADE_PDF = 75  # a mesma que o Pillow usa por padrão nas imagens de PDF
 QUALIDADE_JPG = 85
+TEMPO_MAXIMO_PDFWRITE = 120  # segundos convertendo PCL/PostScript em PDF
 
 # (cupsColorSpace, cupsBitsPerPixel) -> (modo Pillow, byte branco no arquivo, inverter)
 FORMATOS = {
@@ -379,6 +383,25 @@ def _descomprimir(documento, saida):
             alvo.write(bloco)
 
 
+def _converter_linguagem(documento, destino, escritos):
+    """Trabalho cru do driver original: PostScript (Ghostscript) e PCL/PCL XL (GhostPCL) viram 1.pdf."""
+    with open(documento, 'rb') as f:
+        linguagem = detectar_linguagem(f.read(4096))
+    programa = programa_para(linguagem)
+    if not programa:
+        return {'tipo': None, 'arquivos': 0, 'paginas_contadas': None}
+    paginas = contar_paginas(documento)
+    if paginas and paginas > PAGINAS_MAXIMAS:
+        raise _LimitePaginas(paginas)
+    alvo = os.path.join(destino, '1.pdf')
+    escritos.append(alvo)
+    subprocess.run([programa, '-q', '-dSAFER', '-dNOPAUSE', '-dBATCH', '-sDEVICE=pdfwrite', '-o', alvo, documento],
+                   capture_output=True, timeout=TEMPO_MAXIMO_PDFWRITE, check=True)
+    if not os.path.isfile(alvo) or os.path.getsize(alvo) == 0:
+        raise ValueError('pdfwrite não gerou o PDF')
+    return {'tipo': 'pdf', 'arquivos': 1, 'paginas_contadas': paginas}
+
+
 def converter(documento, destino):
     """Escreve 1.pdf ou 1.jpg, 2.jpg... em `destino` (pasta vazia que já existe).
 
@@ -417,6 +440,8 @@ def converter(documento, destino):
             return {'tipo': 'jpg', 'arquivos': 1, 'paginas_contadas': 1}
         if formato == 'pwg':
             return _converter_pwg(documento, destino, escritos)
+        if formato is None:
+            return _converter_linguagem(documento, destino, escritos)
     except _LimitePaginas as e:
         _apagar(escritos)
         paginas_contadas = e.total

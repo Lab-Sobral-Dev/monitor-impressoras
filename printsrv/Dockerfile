@@ -1,3 +1,20 @@
+# GhostPCL (gpcl6): lê o PCL/PCL XL dos drivers originais para a Auditoria (filas -driver).
+# A Artifex não publica binário Linux desde a 10.0.0: compilado do código-fonte oficial, com hash conferido.
+FROM ubuntu:24.04 AS gpcl6
+ARG GHOSTPDL_VERSAO=10.08.1
+ARG GHOSTPDL_TAG=gs10081
+ARG GHOSTPDL_SHA256=f90074d56cd9dd7577b3b9e23116f238b8fcc33b4fb8f6b077e8d135052e716c
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential ca-certificates curl && \
+    curl -fsSL -o /tmp/ghostpdl.tar.gz \
+        "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/${GHOSTPDL_TAG}/ghostpdl-${GHOSTPDL_VERSAO}.tar.gz" && \
+    echo "${GHOSTPDL_SHA256}  /tmp/ghostpdl.tar.gz" | sha256sum -c - && \
+    tar xzf /tmp/ghostpdl.tar.gz -C /tmp && \
+    cd "/tmp/ghostpdl-${GHOSTPDL_VERSAO}" && \
+    ./configure --without-x --disable-cups --disable-gtk --without-tesseract --without-libpaper --without-pdftoraster && \
+    make -j"$(nproc)" pcl && \
+    install -m 0755 bin/gpcl6 /usr/local/bin/gpcl6
+
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -20,6 +37,7 @@ COPY krb5.conf /etc/krb5.conf
 COPY supervisord.conf /etc/supervisor/conf.d/printserver.conf
 COPY pagelog_api.py /opt/pagelog_api.py
 COPY captura_*.py /opt/
+COPY --from=gpcl6 /usr/local/bin/gpcl6 /usr/local/bin/gpcl6
 COPY filas.sh filas.conf /opt/printsrv/
 RUN chmod 0755 /opt/printsrv/filas.sh
 COPY backend-captura.py /usr/lib/cups/backend/captura

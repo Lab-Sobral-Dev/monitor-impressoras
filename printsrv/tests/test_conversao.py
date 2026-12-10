@@ -362,3 +362,61 @@ class ConversaoTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+PS_DUAS_PAGINAS = (b'%!PS-Adobe-3.0\n'
+                   b'/Helvetica findfont 20 scalefont setfont\n'
+                   b'72 720 moveto (Pagina 1) show showpage\n'
+                   b'72 720 moveto (Pagina 2) show showpage\n')
+
+
+class ConversaoDriverOriginalTest(unittest.TestCase):
+    """Trabalho cru do driver original (fila -driver): PostScript e PCL viram PDF pelo Ghostscript/GhostPCL."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.destino = os.path.join(self._tmp.name, 'destino')
+        os.makedirs(self.destino)
+
+    def escrever(self, nome, dados):
+        caminho = os.path.join(self._tmp.name, nome)
+        with open(caminho, 'wb') as f:
+            f.write(dados)
+        return caminho
+
+    @unittest.skipUnless(__import__('shutil').which('gs'), 'precisa do Ghostscript (rodar no contêiner)')
+    def test_postscript_vira_pdf(self):
+        r = conv.converter(self.escrever('d.ps', b'\x1b%-12345X@PJL\r\n@PJL ENTER LANGUAGE=POSTSCRIPT\r\n' + PS_DUAS_PAGINAS),
+                           self.destino)
+        self.assertEqual(r, {'tipo': 'pdf', 'arquivos': 1, 'paginas_contadas': 2})
+        self.assertEqual(os.listdir(self.destino), ['1.pdf'])
+        with open(os.path.join(self.destino, '1.pdf'), 'rb') as f:
+            self.assertTrue(f.read(5).startswith(b'%PDF'))
+
+    def test_pcl_sem_gpcl6_nao_converte(self):
+        with mock.patch('captura_contagem.shutil.which', return_value=None):
+            r = conv.converter(self.escrever('d.pcl', b'\x1bE\x1b&l0O' + b'x' * 100), self.destino)
+        self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': None})
+        self.assertEqual(os.listdir(self.destino), [])
+
+    def test_linguagem_desconhecida_nao_converte(self):
+        r = conv.converter(self.escrever('d.ufr', b'\x00\x01UFR' * 50), self.destino)
+        self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': None})
+        self.assertEqual(os.listdir(self.destino), [])
+
+    def test_conversao_que_falha_nao_deixa_sobras(self):
+        import subprocess
+        with mock.patch('captura_contagem.shutil.which', return_value='/usr/bin/gs'), \
+             mock.patch.object(conv.subprocess, 'run', side_effect=subprocess.TimeoutExpired('gs', 1)):
+            r = conv.converter(self.escrever('d.ps', PS_DUAS_PAGINAS), self.destino)
+        self.assertIsNone(r['tipo'])
+        self.assertEqual(os.listdir(self.destino), [])
+
+    def test_acima_do_limite_de_paginas_so_conta(self):
+        with mock.patch.object(conv, 'contar_paginas', return_value=conv.PAGINAS_MAXIMAS + 1), \
+             mock.patch('captura_contagem.shutil.which', return_value='/usr/bin/gs'), \
+             mock.patch.object(conv.subprocess, 'run') as run:
+            r = conv.converter(self.escrever('d.ps', PS_DUAS_PAGINAS), self.destino)
+        self.assertEqual(r, {'tipo': None, 'arquivos': 0, 'paginas_contadas': conv.PAGINAS_MAXIMAS + 1})
+        run.assert_not_called()
