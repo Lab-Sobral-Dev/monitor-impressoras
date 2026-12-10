@@ -41,7 +41,7 @@ $moderno = Test-IppModernoDisponivel
 $mapaArq = Join-Path $PASTA_GPO 'mapa.csv'
 if (-not (Test-Path -LiteralPath $mapaArq)) { $mapaArq = Join-Path $PSScriptRoot 'mapa.csv' }
 try { $mapa = Import-PrintsrvMapa -Caminho $mapaArq } catch { Say "ERRO: nao li o mapa ($mapaArq): $_"; exit 1 }
-$URLS_GX = @($BASE + 'manutencao', $BASE + 'manutencao-frente-verso', $BASE + 'manutencao-driver')
+$URLS_GX = @(($BASE + 'manutencao'), ($BASE + 'manutencao-frente-verso'), ($BASE + 'manutencao-driver'))
 $DRIVER = ''
 if ($mapa.ContainsKey($IP_GX) -and $mapa[$IP_GX].Modo -eq 'driver') {
     $bkLista = @()
