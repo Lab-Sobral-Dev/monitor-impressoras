@@ -1366,3 +1366,17 @@ Describe 'Get-PlanoSetor' {
         @($p2 | Where-Object { $_.Acao -eq 'remover' }).Count | Should Be 0
     }
 }
+
+
+Describe 'Get-PlanoSetor (fax com driver generico)' {
+    It 'fax do mesmo modelo da canonica fica, mesmo com driver generico e sem IP' {
+        $l = @(
+            [pscustomobject]@{ Nome = 'Canon MF650C Series UFR II'; Driver = 'Canon Generic Plus UFR II V240'; Porta = 'http://192.86.221.216:631/printers/ti-marketing-driver'; Monitor = 'Internet Port'; Ip = '192.86.221.130' },
+            [pscustomobject]@{ Nome = 'Canon MF650C Series Fax'; Driver = 'Canon Generic FAX Driver (FAX)'; Porta = 'CNMFNP_1'; Monitor = 'Canon MFNP Port'; Ip = '' },
+            [pscustomobject]@{ Nome = 'Canon GX2000 series FAX'; Driver = 'Canon GX2000 series FAX'; Porta = 'c1_FAX'; Monitor = 'TCPMON.DLL'; Ip = '' }
+        )
+        $pl = Get-PlanoSetor -Impressoras $l -IpSetor '192.86.221.130' -Canonicas @('Canon MF650C Series UFR II') -DriversSetor @('Canon Generic Plus UFR II V240')
+        ($pl | Where-Object Nome -eq 'Canon MF650C Series Fax').Acao | Should Be 'manter'
+        ($pl | Where-Object Nome -eq 'Canon GX2000 series FAX').Acao | Should Be 'remover'
+    }
+}

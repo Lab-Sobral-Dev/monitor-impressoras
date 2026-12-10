@@ -1,4 +1,4 @@
-# Modulo de decisao: para cada impressora, decide se troca, ignora, etc.
+﻿# Modulo de decisao: para cada impressora, decide se troca, ignora, etc.
 # Nao chama nada do sistema; o DNS entra apenas pelo parametro -Resolver.
 
 $PRINTSRV_BASE = 'http://192.86.221.216:631/printers/'
@@ -624,6 +624,11 @@ function Get-PlanoSetor {
         elseif ($porta -match '^(USB|DOT4|LPT|COM)\d' -or $mon -match 'Dynamic Print Monitor|USB') { $acao = 'manter'; $motivo = 'ligada no PC' }
         elseif (Test-ImpressoraFax -Nome $nome -Driver $drv) {
             $mesmoModelo = @($DriversSetor | Where-Object { $_ -and $drv -like ($_ + '*') }).Count -gt 0
+            # fax com driver generico (ex.: 'Canon MF650C Series Fax'): o modelo vem nas duas primeiras palavras do nome
+            foreach ($c in @($Canonicas)) {
+                $pal = @(([string]$c).Split(' ') | Where-Object { $_ })
+                if ($pal.Count -ge 2 -and $nome -like (($pal[0..1] -join ' ') + ' *')) { $mesmoModelo = $true }
+            }
             if ($drv -match 'Microsoft Shared Fax') { $acao = 'manter'; $motivo = 'fax do Windows' }
             elseif ($ip -eq $IpSetor -or ($ip -eq '' -and $mesmoModelo)) { $acao = 'manter'; $motivo = 'fax do equipamento do setor' }
             else { $motivo = 'fax de outro equipamento' }

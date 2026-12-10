@@ -1,6 +1,7 @@
 ﻿# Deixa o PC so com a impressora do proprio setor (driver original, fila <fila>-driver do PRINTSRV).
 #  - manutencao: as duas da GX7000 (.180) pelo manutencao-impressoras.ps1 (normal e Frente e Verso).
 #  - logistica : uma so HP E42540 (.61), 'HP LaserJet MFP E42540 PCL-6 (V4) (Rede)'.
+#  - ti        : uma so Canon MF650C (.130), 'Canon MF650C Series UFR II'.
 # Remove as impressoras de outros setores e as copias da impressora do setor. Mantem PDF/OneNote/XPS, acesso
 # remoto (RustDesk/AnyDesk), impressoras ligadas no PC (USB, etiquetas), o fax do Windows e o fax do equipamento
 # do setor. Quem tinha como padrao uma removida passa a ter a do setor. Tira do backup.json da GPO as removidas
@@ -8,7 +9,7 @@
 # Uso (PowerShell como administrador):
 #   powershell -ExecutionPolicy Bypass -File \\LABSRV05\NETLOGON\printsrv\deixar-so-setor.ps1 -Setor manutencao [-Simular]
 param(
-    [Parameter(Mandatory)][ValidateSet('manutencao', 'logistica')][string]$Setor,
+    [Parameter(Mandatory)][ValidateSet('manutencao', 'logistica', 'ti')][string]$Setor,
     [switch]$Simular
 )
 
@@ -21,6 +22,8 @@ $SETORES = @{
                     Canonicas = @('Canon GX7000 series (Manutenção)', 'Canon GX7000 (Manutenção) - Frente e Verso') }
     logistica  = @{ Ip = '192.86.221.61'; Fila = 'logistica'
                     Canonicas = @('HP LaserJet MFP E42540 PCL-6 (V4) (Rede)') }
+    ti         = @{ Ip = '192.86.221.130'; Fila = 'ti-marketing'
+                    Canonicas = @('Canon MF650C Series UFR II') }
 }
 $cfg = $SETORES[$Setor]
 
@@ -63,7 +66,7 @@ if ($Setor -eq 'manutencao') {
     $atual = Get-Printer -Name $nome -ErrorAction SilentlyContinue
     $drv = Get-DriverOriginal -Nome $nome -DriverAtual ([string]$atual.DriverName) -Backup $backup -Aceitos $drivers -Instalados $instalados
     if ($drv -eq '') {
-        Say "  AVISO: o driver da HP ($($drivers -join ' | ')) nao esta instalado; a '$nome' fica no IPP ($($BASE + $cfg.Fila)) ate instalar o driver"
+        Say "  AVISO: o driver do fabricante ($($drivers -join ' | ')) nao esta instalado; a '$nome' fica no IPP ($($BASE + $cfg.Fila)) ate instalar o driver"
         $alvo = @{ Tipo = 'ipp'; Url = $BASE + $cfg.Fila; Moderno = (Test-IppModernoDisponivel) }
     } else {
         $alvo = @{ Tipo = 'driver'; Url = $url; Driver = $drv }
