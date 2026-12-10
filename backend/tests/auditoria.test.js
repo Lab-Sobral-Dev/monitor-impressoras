@@ -121,3 +121,32 @@ describe('GET /api/relatorios/auditoria', () => {
         expect(res.body.registros).toEqual([]);
     });
 });
+
+describe('GET /api/relatorios/auditoria — páginas', () => {
+    it('linha "total" do IPP moderno: o total que veio em cópias aparece como páginas', async () => {
+        await inserirImpressao({ impressora: 'pcp-compras', usuario: 'smousinho', paginas: null, copias: 50 });
+        await inserirImpressao({ impressora: 'PIXMA130', usuario: 'jsilva', paginas: 3, copias: 2 });
+
+        const res = await request(app).get('/api/relatorios/auditoria').set(await authAdmin());
+
+        expect(res.status).toBe(200);
+        const ipp = res.body.registros.find(r => r.impressora === 'pcp-compras');
+        expect(ipp.paginas).toBe(50);
+        expect(ipp.copias).toBeNull();
+        expect(res.body.paginas).toBe(56);
+        expect(res.body.usuarios).toBe(2);
+    });
+
+    it('os totais contam o período inteiro, não só os 500 da lista', async () => {
+        const valores = [];
+        for (let i = 0; i < 510; i++) valores.push(`('rh', 'u${i % 3}', ${i}, NULL, 1, datetime('now'))`);
+        await runDB(`INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, registrado_em) VALUES ${valores.join(',')}`);
+
+        const res = await request(app).get('/api/relatorios/auditoria').set(await authAdmin());
+
+        expect(res.body.registros).toHaveLength(500);
+        expect(res.body.total).toBe(510);
+        expect(res.body.paginas).toBe(510);
+        expect(res.body.usuarios).toBe(3);
+    });
+});

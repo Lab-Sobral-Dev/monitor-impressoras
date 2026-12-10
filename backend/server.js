@@ -8,7 +8,7 @@ const rateLimit    = require('express-rate-limit');
 const crypto       = require('crypto');
 const fs           = require('fs');
 const path         = require('path');
-const { montarImpressoesPorSetor } = require('./lib/impressoes-setor');
+const { montarImpressoesPorSetor, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria } = require('./lib/impressoes-setor');
 const { coletarConteudos, registrarAlcance, limparConteudosAntigos } = require('./lib/impressoes-conteudo');
 
 const {
@@ -1657,18 +1657,25 @@ app.get('/api/relatorios/auditoria', exigirPermissao('relatorios'), (req, res, n
         condicoes.push('impressora = ?');
         params.push(req.query.impressora);
     }
-    db.all(
-        `SELECT impressora, usuario, paginas, copias, hostname_origem, documento, registrado_em
-         FROM impressoes
-         WHERE ${condicoes.join(' AND ')}
-         ORDER BY registrado_em DESC
-         LIMIT 500`,
-        params,
-        (err, rows) => {
-            if (err) return next(err);
-            res.json({ total: rows.length, registros: rows });
-        }
-    );
+    const onde = condicoes.join(' AND ');
+    Promise.all([
+        consultarTodos(
+            `SELECT impressora, usuario, paginas, copias, hostname_origem, documento, registrado_em
+             FROM impressoes WHERE ${onde}
+             ORDER BY registrado_em DESC LIMIT 500`, params),
+        // Totais do período inteiro (a lista acima mostra só os 500 mais recentes)
+        consultarTodos(
+            `SELECT COUNT(*) AS total, COUNT(DISTINCT usuario) AS usuarios,
+                    COALESCE(SUM(${SQL_PAGINAS_IMPRESSAS}), 0) AS paginas
+             FROM impressoes WHERE ${onde}`, params),
+    ]).then(([rows, [tot]]) => {
+        res.json({
+            total: tot.total,
+            paginas: tot.paginas,
+            usuarios: tot.usuarios,
+            registros: rows.map(registroDeAuditoria),
+        });
+    }).catch(next);
 });
 
 // Páginas por setor e por dia (Auditoria → Impressões por setor)

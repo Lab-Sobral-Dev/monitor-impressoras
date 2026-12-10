@@ -38,6 +38,18 @@ function paginasDoRegistro({ paginas, copias }) {
     return p * (c !== null && c > 0 ? c : 1);
 }
 
+// A mesma conta de paginasDoRegistro, em SQL (para somar o período inteiro no banco)
+const SQL_PAGINAS_IMPRESSAS =
+    'CASE WHEN paginas IS NULL THEN MAX(COALESCE(copias, 0), 0) ' +
+    'ELSE paginas * (CASE WHEN copias > 0 THEN copias ELSE 1 END) END';
+
+// Linha da lista de Registros: na linha "total" do IPP moderno o número que o CUPS
+// gravou em "cópias" é o total de páginas; as cópias de fato não são conhecidas.
+function registroDeAuditoria(r) {
+    if (r.paginas == null && r.copias != null) return { ...r, paginas: r.copias, copias: null };
+    return r;
+}
+
 function diaLocal(registradoEm) {
     // registrado_em é "AAAA-MM-DD HH:MM:SS" em UTC (datetime('now') do SQLite)
     const t = Date.parse(String(registradoEm).replace(' ', 'T') + 'Z');
@@ -83,4 +95,4 @@ function montarImpressoesPorSetor(registros, dias, agora = new Date()) {
     return { dias: listaDias, setores };
 }
 
-module.exports = { setorDaFila, paginasDoRegistro, diaLocal, ultimosDias, montarImpressoesPorSetor, OUTROS };
+module.exports = { setorDaFila, paginasDoRegistro, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria, diaLocal, ultimosDias, montarImpressoesPorSetor, OUTROS };

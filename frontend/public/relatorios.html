@@ -686,8 +686,9 @@
 
   function renderAuditoriaPainel(json) {
     const registros = json.registros || [];
-    const totalPaginas = registros.reduce((soma, r) => soma + Number(r.paginas || 0), 0);
-    const usuariosUnicos = new Set(registros.map(r => r.usuario)).size;
+    // Totais vêm do período inteiro (a lista mostra só os 500 mais recentes)
+    const totalPaginas = Number(json.paginas ?? registros.reduce((soma, r) => soma + Number(r.paginas || 0), 0));
+    const usuariosUnicos = Number(json.usuarios ?? new Set(registros.map(r => r.usuario)).size);
     let html = '<div class="ficha-grid" style="margin-top:0">';
     html += '<div class="ficha-item"><div class="ficha-label">Jobs no per&iacute;odo</div><div class="ficha-val">' + Number(json.total || 0).toLocaleString('pt-BR') + '</div></div>';
     html += '<div class="ficha-item"><div class="ficha-label">P&aacute;ginas no per&iacute;odo</div><div class="ficha-val">' + totalPaginas.toLocaleString('pt-BR') + '</div></div>';
@@ -696,6 +697,9 @@
     if (!registros.length) {
       html += '<div class="empty-state">Nenhuma impress&atilde;o registrada no per&iacute;odo/filtro selecionado.</div>';
       return html;
+    }
+    if (Number(json.total || 0) > registros.length) {
+      html += '<p style="font-size:12px;color:var(--mt);margin:0 0 10px">Mostrando as ' + registros.length + ' impress&otilde;es mais recentes. Os totais acima s&atilde;o do per&iacute;odo inteiro.</p>';
     }
     html += '<div class="tbl-wrap"><table><thead><tr><th>Usu&aacute;rio</th><th>Impressora</th><th>Documento</th><th>P&aacute;ginas</th><th>C&oacute;pias</th><th>Esta&ccedil;&atilde;o</th><th>Quando</th></tr></thead><tbody>';
     registros.forEach(r => {
