@@ -186,10 +186,12 @@ try {
 # Em contingencia: as que estao no PRINTSRV vao para a URL direta. Em normal: as que estao em contingencia voltam.
 # Em modo normal tenta todas as que ainda estao em contingencia (autocorrecao, inclusive se o estado.json se perdeu).
 # Em contingencia, na passada em que o modo muda tenta todas; nas outras, so as pendentes (fila com trabalhos ou troca que falhou).
-if ($novo.Modo -eq 'contingencia') { $acaoAlvo = 'ja-no-printsrv'; $idEvento = 400 } else { $acaoAlvo = 'em-contingencia'; $idEvento = 401 }
+# Modo driver (mapa): a ida e para uma porta TCP/IP RAW <ip>:9100 com o mesmo driver; a volta, para a fila <fila>-driver.
+if ($novo.Modo -eq 'contingencia') { $acoesAlvo = @('ja-no-printsrv', 'ja-no-driver'); $idEvento = 400 } else { $acoesAlvo = @('em-contingencia'); $idEvento = 401 }
+$acaoAlvo = $acoesAlvo[0]
 $todas = ($passo.Acao -ne 'nada') -or ($novo.Modo -eq 'normal')
 $pendentesAgora = @()
-$alvos = @($itens | Where-Object { $_.Decisao.Acao -eq $acaoAlvo })
+$alvos = @($itens | Where-Object { $acoesAlvo -contains $_.Decisao.Acao })
 # volta ao PRINTSRV so com ele respondendo nesta passada (em normal com 1 falha, nao mexe em nada)
 if ($acaoAlvo -eq 'em-contingencia' -and -not $respondeu) {
     if ($alvos.Count -gt 0) { Write-Log "PRINTSRV nao respondeu; volta de $($alvos.Count) impressora(s) adiada" }
@@ -201,7 +203,9 @@ if ($acaoAlvo -eq 'em-contingencia' -and -not $respondeu) {
 foreach ($i in $alvos) {
     $p = $i.Printer; $dec = $i.Decisao; $nome = $p.Name
     if (-not $todas -and (@($estado.Pendentes) -inotcontains $nome)) { continue }
-    if ($acaoAlvo -eq 'ja-no-printsrv') { $destino = $dec.UrlDireta } else { $destino = $dec.UrlPrintsrv }
+    $ac = Get-AlvosContingencia -Decisao $dec -Ida ($idEvento -eq 400) -Driver ([string]$p.DriverName) -PortaAtual ([string]$p.PortName) `
+        -PortaUrl $i.PortaUrl -Moderno ([bool]$i.Moderno) -IppModerno $ippModerno
+    $destino = $ac.Destino
     if ([string]::IsNullOrWhiteSpace($destino)) {
         Write-Log "$nome pulada: sem URL direta no mapa (fila $($dec.Fila))"
         continue
@@ -216,7 +220,7 @@ foreach ($i in $alvos) {
         }
         # destino precisa responder ANTES de remover (senao a impressora seria apagada sem ter para onde ir)
         if ($idEvento -eq 400) {
-            $hp = Get-HostPortaDaUrl $destino
+            $hp = if ($ac.Host) { @{ Host = $ac.Host; Porta = $ac.PortaTcp } } else { Get-HostPortaDaUrl $destino }
             if (-not $hp -or -not (Test-PortaTcp -Servidor $hp.Host -Porta $hp.Porta -TimeoutMs 3000)) {
                 Write-Log "$nome pendente: o equipamento ($destino) nao responde; nada removido"
                 $pendentesAgora += $nome; $contadores[$nome] = $cont
@@ -262,8 +266,7 @@ foreach ($i in $alvos) {
             Write-Log "$nome : a fila do equipamento mostra $qtd trabalho(s); ignorados na volta (ja estao no equipamento)"
         }
         $sids = @(Get-SidsComPadrao $nome)
-        $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 `
-            -Alvo @{ Tipo = 'ipp'; Url = $destino; Moderno = ($ippModerno -and $idEvento -eq 401) } -Volta @{ Tipo = 'ipp'; Url = $i.PortaUrl; Moderno = [bool]$i.Moderno } -Reserva (Get-ReservaDoBackup $nome)
+        $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 15 -Alvo $ac.Alvo -Volta $ac.Volta -Reserva (Get-ReservaDoBackup $nome)
         if ($res -eq 'ausente') {
             $falhou = $true
             Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. A troca para $destino e a volta para $($i.PortaUrl) falharam (sem entrada valida em $BackupArq). Recriar manualmente." 'Error'

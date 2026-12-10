@@ -4,6 +4,8 @@
 # Cada uma com porta propria. Remove as outras impressoras que apontam para a GX7000 da Manutencao
 # (direto no .180 por TCP/WSD/IPP, ou no PRINTSRV pelas filas da Manutencao) e tira do backup.json da GPO
 # as que removeu, para a contingencia nao recria-las. Nao mexe em fax nem em impressoras de outros equipamentos.
+# Modo driver no mapa (.180): as duas usam o driver original do fabricante na fila manutencao-driver (mesma porta);
+# a diferenca e so o frente e verso padrao. Sem o driver instalado no PC: nao mexe em nada.
 # Uso (PowerShell como administrador):  powershell -ExecutionPolicy Bypass -File <este arquivo> [-Simular]
 param([switch]$Simular)
 
@@ -35,6 +37,25 @@ if (-not $ok) { Say 'ERRO: o PRINTSRV (192.86.221.216:631) nao responde agora. N
 
 $moderno = Test-IppModernoDisponivel
 
+# Modo do mapa da GPO para a GX7000 (.180): ipp (filas manutencao / manutencao-frente-verso) ou driver (manutencao-driver)
+$mapaArq = Join-Path $PASTA_GPO 'mapa.csv'
+if (-not (Test-Path -LiteralPath $mapaArq)) { $mapaArq = Join-Path $PSScriptRoot 'mapa.csv' }
+try { $mapa = Import-PrintsrvMapa -Caminho $mapaArq } catch { Say "ERRO: nao li o mapa ($mapaArq): $_"; exit 1 }
+$URLS_GX = @($BASE + 'manutencao', $BASE + 'manutencao-frente-verso', $BASE + 'manutencao-driver')
+$DRIVER = ''
+if ($mapa.ContainsKey($IP_GX) -and $mapa[$IP_GX].Modo -eq 'driver') {
+    $bkLista = @()
+    $bkArq = Join-Path $PASTA_GPO 'backup.json'
+    if (Test-Path -LiteralPath $bkArq) { try { $bkLista = @(Read-BackupPrintsrv -Caminho $bkArq) } catch { } }
+    $instalados = @(Get-PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name })
+    foreach ($a in $ALVOS) {
+        if ($DRIVER -eq '') { $DRIVER = Get-DriverOriginal -Nome $a.Nome -DriverAtual '' -Backup $bkLista -Aceitos @($mapa[$IP_GX].Drivers) -Instalados $instalados }
+    }
+    if ($DRIVER -eq '') { Say "ERRO: o driver do fabricante da GX7000 ($(@($mapa[$IP_GX].Drivers) -join ' | ')) nao esta instalado neste PC. Nada foi alterado."; exit 1 }
+    foreach ($a in $ALVOS) { $a.Url = $BASE + 'manutencao-driver' }
+    Say "Modo driver: driver '$DRIVER' na fila manutencao-driver"
+}
+
 function Get-UrlDaImpressora($p) {
     if ([string]$p.PortName -match '^https?://') { return [string]$p.PortName }
     if ([string]$p.PortName -like 'WSD-*') { return (Get-UrlIppModerno -PortaNome $p.PortName) }
@@ -44,7 +65,7 @@ function Get-UrlDaImpressora($p) {
 function Test-DaGxManutencao($p) {
     if (Test-ImpressoraFax -Nome $p.Name -Driver $p.DriverName) { return $false }
     $url = Get-UrlDaImpressora $p
-    if ($url) { return ($url -ieq $DIRETA -or @($ALVOS | ForEach-Object { $_.Url }) -contains $url.TrimEnd('/')) }
+    if ($url) { return ($url -ieq $DIRETA -or $URLS_GX -contains $url.TrimEnd('/')) }
     $porta = Get-PrinterPort -Name $p.PortName -ErrorAction SilentlyContinue
     if ($porta -and [string]$porta.PrinterHostAddress -eq $IP_GX) { return $true }
     if ($porta -and [string]$porta.PortMonitor -eq 'WSD Port Monitor') { return ((Get-IpWsdDaImpressora -NomeImpressora $p.Name) -eq $IP_GX) }
@@ -71,6 +92,11 @@ $certos = @{}
 foreach ($a in $ALVOS) {
     $p = $todas | Where-Object { $_.Name -ieq $a.Nome } | Select-Object -First 1
     if (-not $p) { continue }
+    if ($DRIVER -ne '') {
+        # modo driver: as duas dividem a porta da fila manutencao-driver; o que conta e a URL e o driver
+        if ((Get-UrlDaImpressora $p).TrimEnd('/') -eq $a.Url -and [string]$p.DriverName -eq $DRIVER) { $certos[$a.Nome] = $true }
+        continue
+    }
     $outras = @($todas | Where-Object { $_.Name -ine $a.Nome -and $_.PortName -eq $p.PortName })
     if ((Get-UrlDaImpressora $p).TrimEnd('/') -eq $a.Url -and $outras.Count -eq 0) { $certos[$a.Nome] = $true }
 }
@@ -96,7 +122,7 @@ foreach ($p in $remover) {
 $provisorias = @{}
 foreach ($a in $criar) {
     $tmp = $a.Nome + ' - nova'
-    $alvo = @{ Tipo = 'ipp'; Url = $a.Url; Moderno = $moderno }
+    $alvo = if ($DRIVER -ne '') { @{ Tipo = 'driver'; Url = $a.Url; Driver = $DRIVER } } else { @{ Tipo = 'ipp'; Url = $a.Url; Moderno = $moderno } }
     $ok = & $mod { param($n, $al) New-ImpressoraComoAlvo -Nome $n -Alvo $al -EsperaSegundos 30 } $tmp $alvo
     if (-not $ok) { Say "ERRO: nao consegui criar '$($a.Nome)' ($($a.Url)). Nada foi removido."; exit 1 }
     $provisorias[$a.Nome] = $tmp

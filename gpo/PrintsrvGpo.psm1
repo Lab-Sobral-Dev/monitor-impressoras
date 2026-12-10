@@ -54,9 +54,7 @@ function Get-DecisaoImpressora {
         [scriptblock]$Resolver = { param($n) Resolve-HostIPv4 $n },
         [string]$Driver = '',
         # Portas de fabricante/WSD: por que o IP nao foi confirmado (Get-EnderecoDaPorta). Vazio = sem problema.
-        [string]$MotivoEndereco = '',
-        # Nomes que a contingencia mandou direto para a impressora (estado.json Pendentes)
-        [string[]]$Pendentes = @()
+        [string]$MotivoEndereco = ''
     )
     $d = @{ Acao = ''; Motivo = ''; Ip = ''; Fila = ''; UrlPrintsrv = ''; UrlDireta = ''; Modo = ''; UrlDriver = ''; FrenteVerso = $false }
 
@@ -132,9 +130,9 @@ function Get-DecisaoImpressora {
     }
     Set-DadosDaFila -Decisao $d -Ip $d.Ip -Entrada $Mapa[$d.Ip]
     $d.FrenteVerso = $nomeFrenteVerso
-    # Modo driver: a contingencia deixa a impressora numa porta TCP/IP direta, com o mesmo driver;
-    # so a lista de pendentes da contingencia diferencia isso de uma impressora ainda nao trocada.
-    if ($d.Modo -eq 'driver' -and (@($Pendentes) -contains $Nome)) { $d.Acao = 'em-contingencia' }
+    # Modo driver: a contingencia deixa a impressora numa porta TCP/IP direta com o mesmo driver;
+    # o nome da porta (PRINTSRV-DIRETA-<ip>) e o que diferencia isso de uma impressora ainda nao trocada.
+    if ($d.Modo -eq 'driver' -and $Porta -like ($PORTA_CONTINGENCIA + '*')) { $d.Acao = 'em-contingencia' }
     else { $d.Acao = 'trocar' }
     return $d
 }
@@ -149,6 +147,8 @@ function Set-DadosDaFila {
 }
 
 $IPP_CLASS = 'Microsoft IPP Class Driver'
+# Porta TCP/IP RAW (9100) que a contingencia cria no modo driver
+$PORTA_CONTINGENCIA = 'PRINTSRV-DIRETA-'
 
 function Get-DriverOriginal {
     # Driver do fabricante para a impressora: o do backup (ou o da impressora normal, para a
@@ -276,6 +276,7 @@ function Test-ImpressoraComoAlvo {
     param([string]$Nome, [hashtable]$Alvo)
     $p = Get-Printer -Name $Nome -ErrorAction SilentlyContinue
     if (-not $p) { return $false }
+    if ($Alvo.Tipo -eq 'driver') { return ($p.PortName -eq $Alvo.Url -and $p.DriverName -eq $Alvo.Driver) }
     if ($Alvo.Tipo -eq 'ipp') {
         $antiga = ($p.PortName -eq $Alvo.Url)
         if ($Alvo.ContainsKey('Moderno') -and -not $Alvo.Moderno) { return $antiga }
@@ -289,6 +290,7 @@ function Test-ImpressoraComoAlvo {
 function New-ImpressoraComoAlvo {
     # Cria a impressora conforme o alvo e espera ela aparecer.
     #  Tipo 'ipp'  : IPP moderno (Add-Printer -IppURL) se $Alvo.Moderno; senao printui /if com o driver IPP Class (porta de internet)
+    #  Tipo 'driver': printui /if com o driver original $Alvo.Driver na porta de internet $Alvo.Url
     #  Tipo 'porta': Add-Printer com $Alvo.Driver e $Alvo.Porta (cria a porta TCP/IP com $Alvo.Ip se faltar)
     #  /q: printui sem janela de erro (como SYSTEM, uma janela na sessao 0 travaria para sempre).
     #  printui que passa de $LimitePrintuiSegundos (URL que nao responde) e encerrado.
@@ -305,8 +307,10 @@ function New-ImpressoraComoAlvo {
             } else {
                 Add-Printer -IppURL $Alvo.Url -Name $Nome -ErrorAction Stop
             }
-        } elseif ($Alvo.Tipo -eq 'ipp') {
-            $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "Microsoft IPP Class Driver" /z /u /q'
+        } elseif ($Alvo.Tipo -eq 'ipp' -or $Alvo.Tipo -eq 'driver') {
+            # porta de internet com a URL; driver IPP Class ou (alvo 'driver') o driver original do fabricante
+            $drv = if ($Alvo.Tipo -eq 'driver') { [string]$Alvo.Driver } else { 'Microsoft IPP Class Driver' }
+            $args2 = 'printui.dll,PrintUIEntry /if /b "' + $Nome + '" /r "' + $Alvo.Url + '" /m "' + $drv + '" /z /u /q'
             $proc = Start-Process -FilePath 'rundll32' -ArgumentList $args2 -PassThru -WindowStyle Hidden
             $limite = (Get-Date).AddSeconds($LimitePrintuiSegundos)
             while ($proc -and -not $proc.HasExited -and (Get-Date) -lt $limite) { Start-Sleep -Milliseconds 500 }
@@ -574,11 +578,51 @@ function Invoke-DesfazerImpressora {
         [Parameter(Mandatory)][string]$Porta,
         [Parameter(Mandatory)][string]$Ip,
         [Parameter(Mandatory)][string]$UrlAtual,
-        [int]$EsperaSegundos = 15
+        [int]$EsperaSegundos = 15,
+        # Como recriar se o backup falhar (modo driver: fila -driver ou porta direta da contingencia)
+        [hashtable]$Volta = $null
+    )
+    if (-not $Volta) { $Volta = @{ Tipo = 'ipp'; Url = $UrlAtual; Moderno = (Test-IppModernoDisponivel) } }
+    return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
+        -Alvo @{ Tipo = 'porta'; Driver = $Driver; Porta = $Porta; Ip = $Ip } -Volta $Volta
+}
+
+function Invoke-ParaDriver {
+    # Recria a impressora com o driver original na porta de internet $Url (fila <fila>-driver).
+    # Se falhar, recria o $Volta (como estava); se tambem falhar, a $Reserva (original do backup).
+    param(
+        [Parameter(Mandatory)][string]$Nome,
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$Driver,
+        [Parameter(Mandatory)][hashtable]$Volta,
+        [hashtable]$Reserva = $null,
+        [int]$EsperaSegundos = 30
     )
     return Invoke-TrocaComVolta -Nome $Nome -EsperaSegundos $EsperaSegundos `
-        -Alvo @{ Tipo = 'porta'; Driver = $Driver; Porta = $Porta; Ip = $Ip } `
-        -Volta @{ Tipo = 'ipp'; Url = $UrlAtual; Moderno = (Test-IppModernoDisponivel) }
+        -Alvo @{ Tipo = 'driver'; Url = $Url; Driver = $Driver } -Volta $Volta -Reserva $Reserva
+}
+
+function Get-AlvosContingencia {
+    # Alvo e volta de uma impressora na contingencia.
+    #  Ida (PRINTSRV fora): ipp -> URL IPP direta; driver -> porta TCP/IP RAW PRINTSRV-DIRETA-<ip> (9100), mesmo driver.
+    #  Volta (PRINTSRV de novo): ipp -> fila do PRINTSRV; driver -> fila <fila>-driver, mesmo driver.
+    # Devolve @{ Alvo; Volta; Destino (texto); Host/PortaTcp (o que testar antes de remover, so na ida driver) }.
+    param([hashtable]$Decisao, [bool]$Ida, [string]$Driver, [string]$PortaAtual, [string]$PortaUrl, [bool]$Moderno, [bool]$IppModerno)
+    if ($Decisao.Modo -eq 'driver') {
+        if ($Ida) {
+            $porta = $PORTA_CONTINGENCIA + $Decisao.Ip
+            return @{ Alvo = @{ Tipo = 'porta'; Driver = $Driver; Porta = $porta; Ip = $Decisao.Ip }
+                      Volta = @{ Tipo = 'driver'; Url = $PortaUrl; Driver = $Driver }
+                      Destino = "$($Decisao.Ip):9100"; Host = $Decisao.Ip; PortaTcp = 9100 }
+        }
+        return @{ Alvo = @{ Tipo = 'driver'; Url = $Decisao.UrlDriver; Driver = $Driver }
+                  Volta = @{ Tipo = 'porta'; Driver = $Driver; Porta = $PortaAtual; Ip = $Decisao.Ip }
+                  Destino = $Decisao.UrlDriver }
+    }
+    $destino = if ($Ida) { $Decisao.UrlDireta } else { $Decisao.UrlPrintsrv }
+    return @{ Alvo = @{ Tipo = 'ipp'; Url = $destino; Moderno = ($IppModerno -and -not $Ida) }
+              Volta = @{ Tipo = 'ipp'; Url = $PortaUrl; Moderno = $Moderno }
+              Destino = $destino }
 }
 
 function Invoke-AtualizarParaModerno {
@@ -594,7 +638,7 @@ function Test-RestamNoPrintsrv {
     # ou 'incerta' (porta ilegivel: na duvida, conta como restante).
     param([string[]]$Acoes)
     foreach ($a in @($Acoes)) {
-        if ($a -eq 'ja-no-printsrv' -or $a -eq 'em-contingencia' -or $a -eq 'incerta') { return $true }
+        if (@('ja-no-printsrv', 'ja-no-driver', 'para-driver', 'em-contingencia', 'incerta') -contains $a) { return $true }
     }
     return $false
 }
@@ -922,4 +966,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal, Invoke-ParaDriver, Get-AlvosContingencia -Variable PRINTSRV_BASE, MONITORES_FABRICANTE, PORTA_CONTINGENCIA

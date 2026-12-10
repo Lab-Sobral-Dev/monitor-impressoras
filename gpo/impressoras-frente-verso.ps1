@@ -5,6 +5,8 @@
 #  - Fila que ja tem Frente e Verso no PC: nada a fazer.
 #  - Contabilidade (Kyocera .20) nao tem duplex: sem Frente e Verso.
 #  - Impressora que ainda nao esta no PRINTSRV (troca da GPO pendente): fica de fora; rodar de novo depois.
+#  - Fila em modo driver no mapa: a Frente e Verso usa o driver original do fabricante na fila '<fila>-driver'
+#    (a mesma da impressora normal), com frente e verso como padrao. Sem o driver instalado no PC: nao cria.
 # Uso (PowerShell como administrador):  powershell -ExecutionPolicy Bypass -File <este arquivo> [-Simular]
 param([switch]$Simular)
 
@@ -37,6 +39,15 @@ $mapaArq = Join-Path $PASTA_GPO 'mapa.csv'
 if (-not (Test-Path -LiteralPath $mapaArq)) { $mapaArq = Join-Path $PSScriptRoot 'mapa.csv' }
 try { $mapa = Import-PrintsrvMapa -Caminho $mapaArq } catch { Say "ERRO: nao li o mapa ($mapaArq): $_"; exit 1 }
 $filasDeSetor = @($mapa.Values | ForEach-Object { [string]$_.Fila })
+$modoDaFila = @{}; $driversDaFila = @{}
+foreach ($e in $mapa.Values) {
+    $modoDaFila[[string]$e.Fila] = if ($e.Modo) { [string]$e.Modo } else { 'ipp' }
+    $driversDaFila[[string]$e.Fila] = @($e.Drivers)
+}
+$backupGpo = @()
+$bkArq = Join-Path $PASTA_GPO 'backup.json'
+if (Test-Path -LiteralPath $bkArq) { try { $backupGpo = @(Read-BackupPrintsrv -Caminho $bkArq) } catch { Say "AVISO: backup.json ilegivel ($_)" } }
+$SUFIXO_DRIVER = '-driver'
 
 function Get-UrlDaImpressora($p) {
     if ([string]$p.PortName -match '^https?://') { return ([string]$p.PortName).TrimEnd('/') }
@@ -63,7 +74,11 @@ foreach ($p in $todas) {
     $url = Get-UrlDaImpressora $p
     if (-not $url.StartsWith($BASE, [StringComparison]::OrdinalIgnoreCase)) { continue }
     $fila = $url.Substring($BASE.Length)
-    if ($fila -like "*$SUFIXO_FILA") { $jaTem[$fila.Substring(0, $fila.Length - $SUFIXO_FILA.Length)] = [string]$p.Name; continue }
+    if ($fila -like "*$SUFIXO_DRIVER") {
+        # modo driver: normal e Frente e Verso na mesma fila; a Frente e Verso se reconhece pelo nome
+        $fila = $fila.Substring(0, $fila.Length - $SUFIXO_DRIVER.Length)
+        if (([string]$p.Name).EndsWith($SUFIXO_NOME, [StringComparison]::OrdinalIgnoreCase)) { $jaTem[$fila] = [string]$p.Name; continue }
+    } elseif ($fila -like "*$SUFIXO_FILA") { $jaTem[$fila.Substring(0, $fila.Length - $SUFIXO_FILA.Length)] = [string]$p.Name; continue }
     if ($filasDeSetor -notcontains $fila) { continue }
     if (-not $porFila.Contains($fila)) { $porFila[$fila] = @() }
     $porFila[$fila] += $p
@@ -80,15 +95,23 @@ foreach ($fila in $porFila.Keys) {
     foreach ($p in @($porFila[$fila])) { if (@(Get-SidsComPadrao -Nome $p.Name).Count) { $base = $p; break } }
     $nome = ([string]$base.Name) + $SUFIXO_NOME
     if (Get-Printer -Name $nome -ErrorAction SilentlyContinue) { Say "  - $fila : ja existe '$nome' (outra fila); nada feito"; continue }
-    $fazer += @{ Fila = $fila; Nome = $nome; Url = $BASE + $fila + $SUFIXO_FILA }
-    Say "  - $fila ($nomes): vai ganhar '$nome'"
+    if ($modoDaFila[$fila] -eq 'driver') {
+        $instalados = @(Get-PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name })
+        $drv = Get-DriverOriginal -Nome ([string]$base.Name) -DriverAtual ([string]$base.DriverName) -Backup $backupGpo -Aceitos $driversDaFila[$fila] -Instalados $instalados
+        if ($drv -eq '') { Say "  - $fila ($nomes): o driver do fabricante nao esta instalado neste PC ($($driversDaFila[$fila] -join ' | ')); nada feito"; continue }
+        $fazer += @{ Fila = $fila; Nome = $nome; Url = $BASE + $fila + $SUFIXO_DRIVER; Driver = $drv }
+        Say "  - $fila ($nomes): vai ganhar '$nome' (driver $drv)"
+    } else {
+        $fazer += @{ Fila = $fila; Nome = $nome; Url = $BASE + $fila + $SUFIXO_FILA }
+        Say "  - $fila ($nomes): vai ganhar '$nome'"
+    }
 }
 
 if ($Simular) { Say '  [simular] nada foi alterado.'; exit 0 }
 
 foreach ($f in $fazer) {
-    if (-not (Test-FilaExiste $f.Url)) { Say "  AVISO: a fila $($f.Fila)$SUFIXO_FILA ainda nao existe no PRINTSRV; '$($f.Nome)' fica para depois"; continue }
-    $alvo = @{ Tipo = 'ipp'; Url = $f.Url; Moderno = $moderno }
+    if (-not (Test-FilaExiste $f.Url)) { Say "  AVISO: a fila $($f.Url.Substring($BASE.Length)) ainda nao existe no PRINTSRV; '$($f.Nome)' fica para depois"; continue }
+    $alvo = if ($f.Driver) { @{ Tipo = 'driver'; Url = $f.Url; Driver = $f.Driver } } else { @{ Tipo = 'ipp'; Url = $f.Url; Moderno = $moderno } }
     $ok = & $mod { param($n, $al) New-ImpressoraComoAlvo -Nome $n -Alvo $al -EsperaSegundos 30 } $f.Nome $alvo
     if (-not $ok) { Say "  ERRO: nao consegui criar '$($f.Nome)' ($($f.Url))"; continue }
     try { Set-PrintConfiguration -PrinterName $f.Nome -DuplexingMode TwoSidedLongEdge -ErrorAction Stop } catch { Say "  AVISO: nao ajustei o frente e verso de '$($f.Nome)': $_" }
@@ -97,7 +120,7 @@ foreach ($f in $fazer) {
 
 Say ''
 Say 'Impressoras Frente e Verso neste PC:'
-Get-Printer | Where-Object { (Get-UrlDaImpressora $_) -like "*$SUFIXO_FILA" } | ForEach-Object {
+Get-Printer | Where-Object { (Get-UrlDaImpressora $_) -like "*$SUFIXO_FILA" -or ([string]$_.Name).EndsWith($SUFIXO_NOME, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
     $d = try { (Get-PrintConfiguration -PrinterName $_.Name -ErrorAction Stop).DuplexingMode } catch { '?' }
     Say ("  {0}  ->  {1}  ({2})" -f $_.Name, (Get-UrlDaImpressora $_), $d)
 }

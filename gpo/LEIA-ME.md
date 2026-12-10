@@ -113,6 +113,7 @@ A tarefa testa a porta 631 do PRINTSRV. Com **2 falhas seguidas** (cerca de 5 a 
 | 202 | Impressora recriada pelo IPP moderno (opções do equipamento no driver) |
 | 201 | Troca/desfazer adiado (fila com trabalhos, Windows não removeu, PRINTSRV fora ou contingência ativa) |
 | 290 | Erro ou aviso: falha, impressora ausente, recriada a partir do backup, trabalhos cancelados, impressora direta, pasta sem proteção |
+| 203 | Impressora trocada para o driver original na fila `<fila>-driver` |
 | 300 | Impressora desfeita (voltou ao driver e porta antigos) |
 | 400 | Contingência: impressora apontada direto para o equipamento |
 | 401 | Impressora devolvida ao PRINTSRV |
@@ -129,3 +130,24 @@ Add-Printer -Name '<Nome>' -DriverName '<Driver>' -PortName '<Porta>'
 ```
 
 Se o driver não estiver instalado, instale-o antes (`Add-PrinterDriver -Name '<Driver>'`).
+
+
+## Modo driver (driver original), 10/12/2026
+
+O SAP (e outros programas) só imprimem direito com o driver do fabricante. No modo driver o PC usa esse driver e
+manda o trabalho para a fila crua `http://192.86.221.216:631/printers/<fila>-driver`; o PRINTSRV só repassa para a
+porta 9100 da impressora e conta as páginas (usuário, PC e páginas continuam no Tinta Branca).
+
+- **Onde liga:** coluna `modo` do `mapa.csv` (`driver` ou `ipp`); a coluna `drivers` lista os drivers aceitos,
+  separados por `|`. A Validação (.177) fica em `ipp` (não tem porta 9100).
+- **Qual driver:** o do `backup.json` (o original daquela impressora), senão o atual se não for o IPP Class,
+  senão o primeiro da coluna `drivers` instalado no PC. Sem nenhum: ação `sem-driver-original` no relatório e a
+  impressora fica como está (instalar o driver e esperar a próxima hora).
+- **Frente e Verso:** a `<nome> - Frente e Verso` vai para a mesma fila `-driver`, com frente e verso como padrão;
+  as outras com só frente.
+- **Contingência:** PRINTSRV fora → a impressora vai para uma porta TCP/IP RAW `PRINTSRV-DIRETA-<ip>` (9100), com o
+  mesmo driver; quando o PRINTSRV volta, para a fila `-driver`. O nome da porta é o que marca a contingência.
+- **Como voltar ao IPP:** trocar `driver` por `ipp` no `mapa.csv` da impressora; a troca horária leva de volta para
+  a fila normal (ou a `-frente-verso`), com o IPP Class (ação `para-ipp`).
+- **Scripts manuais:** `impressoras-frente-verso.ps1` e `manutencao-impressoras.ps1` seguem o modo do mapa e criam
+  com o driver original na fila `-driver`; sem o driver instalado, avisam e não criam.

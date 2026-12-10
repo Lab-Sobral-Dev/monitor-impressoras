@@ -286,7 +286,8 @@ if ($Modo -eq 'Inventario') {
 
 if ($Modo -eq 'Trocar') {
     $backup = @(Read-BackupOuSai)
-    $aTrocar = @($itens | Where-Object { $_.Decisao.Acao -eq 'trocar' })
+    # trocar: TCP/IP original; para-driver: no PRINTSRV pelo IPP e o mapa pede driver original; para-ipp: o contrario
+    $aTrocar = @($itens | Where-Object { @('trocar', 'para-driver', 'para-ipp') -contains $_.Decisao.Acao })
     # PRINTSRV fora ou contingencia ativa: nao troca nada (a troca falharia e seria revertida a cada hora)
     $estadoCont = Read-EstadoContingencia -Caminho (Join-Path $Pasta 'estado.json')
     $responde = Test-PortaTcp -Servidor $HostPrintsrv -Porta 631 -TimeoutMs 3000
@@ -318,26 +319,70 @@ if ($Modo -eq 'Trocar') {
                 Write-Evento 201 "$nome adiada: $($i.Decisao.Motivo)."
                 continue
             }
-            if (-not (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue)) {
+            $modoDriver = ($dec.Modo -eq 'driver')
+            $drvOrig = ''
+            if ($modoDriver) {
+                # driver do fabricante: o do backup, o atual (TCP/IP original) ou um dos aceitos pelo mapa, se instalado
+                $instalados = @(Get-PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name })
+                $aceitos = @($mapa[$dec.Ip].Drivers)
+                $drvOrig = Get-DriverOriginal -Nome $nome -DriverAtual $p.DriverName -Backup $backup -Aceitos $aceitos -Instalados $instalados
+                if ($drvOrig -eq '') {
+                    $i.Acao = 'sem-driver-original'
+                    $i.Decisao.Motivo = 'nenhum driver do fabricante instalado (' + ($aceitos -join ' | ') + ')'
+                    Write-Log "$nome mantida: $($i.Decisao.Motivo)"
+                    continue
+                }
+            } elseif (-not (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue)) {
                 Add-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction Stop
             }
-            $novo = @{ Nome = $nome; Driver = $p.DriverName; Porta = $p.PortName; Ip = $dec.Ip; Fila = $dec.Fila; Data = $agora }
-            $backup = @(Merge-Backup -Atual $backup -Novo $novo)
-            Save-Backup $backup
+            if ($dec.Acao -eq 'trocar') {
+                # so o estado original (TCP/IP do fabricante) entra no backup
+                $novo = @{ Nome = $nome; Driver = $p.DriverName; Porta = $p.PortName; Ip = $dec.Ip; Fila = $dec.Fila; Data = $agora }
+                $backup = @(Merge-Backup -Atual $backup -Novo $novo)
+                Save-Backup $backup
+            }
             # backup gravado em disco: so agora mexe na impressora
             $sids = @(Get-SidsComPadrao $nome)
-            $res = Invoke-RecriarImpressora -Nome $nome -Url $dec.UrlPrintsrv -DriverAntigo $p.DriverName -PortaAntiga $p.PortName -IpAntigo $dec.Ip
+            if ($modoDriver) {
+                $destino = $dec.UrlDriver
+                if ($dec.Acao -eq 'trocar') {
+                    # volta = como estava; reserva = porta TCP/IP pelo IP (a porta WSD/fabricante nao volta depois de removida)
+                    $volta = @{ Tipo = 'porta'; Driver = $p.DriverName; Porta = $p.PortName; Ip = $dec.Ip }
+                    $reserva = @{ Tipo = 'porta'; Driver = $drvOrig; Porta = $dec.Ip; Ip = $dec.Ip }
+                } else {
+                    $volta = @{ Tipo = 'ipp'; Url = $i.PortaUrl; Moderno = [bool]$i.Moderno }
+                    $b0 = $backup | Where-Object { [string]$_.Nome -ieq $nome -and [string]$_.Driver -ne '' -and [string]$_.Porta -ne '' } | Select-Object -First 1
+                    $reserva = if ($b0) { @{ Tipo = 'porta'; Driver = [string]$b0.Driver; Porta = [string]$b0.Porta; Ip = [string]$b0.Ip } } else { $null }
+                }
+                $res = Invoke-ParaDriver -Nome $nome -Url $destino -Driver $drvOrig -Volta $volta -Reserva $reserva
+                if ($res -eq 'reserva') { $res = 'revertido' }
+            } elseif ($dec.Acao -eq 'para-ipp') {
+                # mapa voltou para ipp: da fila -driver para a fila normal (ou a frente e verso), driver IPP Class
+                $destino = $dec.UrlPrintsrv
+                if (-not (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction Stop }
+                $res = Invoke-TrocaComVolta -Nome $nome -EsperaSegundos 45 -Alvo @{ Tipo = 'ipp'; Url = $destino; Moderno = $ippModerno } `
+                    -Volta @{ Tipo = 'driver'; Url = $i.PortaUrl; Driver = $p.DriverName }
+            } else {
+                $destino = $dec.UrlPrintsrv
+                $res = Invoke-RecriarImpressora -Nome $nome -Url $dec.UrlPrintsrv -DriverAntigo $p.DriverName -PortaAntiga $p.PortName -IpAntigo $dec.Ip
+            }
             if ($res -eq 'ok') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'trocado'
-                Write-Evento 200 "$nome trocada para $($dec.UrlPrintsrv) (era $($p.DriverName) em $($p.PortName))."
+                if ($modoDriver) {
+                    $duplex = if ($dec.FrenteVerso) { 'TwoSidedLongEdge' } else { 'OneSided' }
+                    try { Set-PrintConfiguration -PrinterName $nome -DuplexingMode $duplex -ErrorAction Stop } catch { Write-Log "aviso: frente e verso de $nome nao ajustado ($duplex): $_" }
+                    Write-Evento 203 "$nome trocada para driver original ($drvOrig) em $destino (era $($p.DriverName) em $($p.PortName))."
+                } else {
+                    Write-Evento 200 "$nome trocada para $destino (era $($p.DriverName) em $($p.PortName))."
+                }
             } elseif ($res -eq 'mantido') {
                 $i.Acao = 'adiado'; $i.Decisao.Motivo = 'remocao nao confirmada'
                 Write-Evento 201 "$nome adiada: o Windows nao conseguiu remover a impressora (provavel fila com trabalhos); nada foi criado e ela continua como estava."
             } elseif ($res -eq 'revertido') {
                 Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
                 $i.Acao = 'falha'; $falhou = $true
-                Write-Evento 290 "${nome}: a recriacao no PRINTSRV falhou; a impressora foi recriada com o driver e a porta antigos ($($p.DriverName) em $($p.PortName))." 'Error'
+                Write-Evento 290 "${nome}: a recriacao em $destino falhou; a impressora foi recriada como estava ($($p.DriverName) em $($p.PortName))." 'Error'
             } else {
                 $i.Acao = 'ausente'; $falhou = $true
                 Write-Evento 290 "${nome}: IMPRESSORA AUSENTE. A recriacao no PRINTSRV e a volta ao estado antigo falharam. A proxima execucao tenta recriar a partir de $BackupArq (driver '$($p.DriverName)', porta '$($p.PortName)')." 'Error'
@@ -424,7 +469,7 @@ foreach ($b in $backup) {
     if ($nome -notlike $SomenteNomes) { continue }
     $i = $itens | Where-Object { $_.Printer.Name -ieq $nome } | Select-Object -First 1
     if (-not $i) { Write-Log "$nome nao existe mais; nada a desfazer"; continue }
-    if ($i.Decisao.Acao -ne 'ja-no-printsrv' -and $i.Decisao.Acao -ne 'em-contingencia') {
+    if (@('ja-no-printsrv', 'ja-no-driver', 'para-driver', 'em-contingencia') -notcontains $i.Decisao.Acao) {
         Write-Log "$nome nao esta no PRINTSRV (acao $($i.Decisao.Acao)); mantida"
         continue
     }
@@ -444,7 +489,13 @@ foreach ($b in $backup) {
             continue
         }
         $sids = @(Get-SidsComPadrao $nome)
-        $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.PortaUrl
+        # se o backup falhar, volta como estava: fila -driver com o driver original, porta direta da contingencia ou IPP
+        $voltaDesf = $null
+        if ($i.Decisao.Acao -eq 'ja-no-driver') { $voltaDesf = @{ Tipo = 'driver'; Url = $i.PortaUrl; Driver = [string]$i.Printer.DriverName } }
+        elseif ($i.Decisao.Acao -eq 'em-contingencia' -and $i.Decisao.Modo -eq 'driver') {
+            $voltaDesf = @{ Tipo = 'porta'; Driver = [string]$i.Printer.DriverName; Porta = [string]$i.Printer.PortName; Ip = $i.Decisao.Ip }
+        }
+        $res = Invoke-DesfazerImpressora -Nome $nome -Driver $b.Driver -Porta $b.Porta -Ip $b.Ip -UrlAtual $i.PortaUrl -Volta $voltaDesf
         if ($res -eq 'ok') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'desfeito'
@@ -455,7 +506,7 @@ foreach ($b in $backup) {
         } elseif ($res -eq 'revertido') {
             Set-PadraoDosSids -Sids $sids -Nome $nome -Log { param($m) Write-Log $m }
             $i.Acao = 'falha'
-            Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada no PRINTSRV ($($i.PortaUrl))." 'Error'
+            Write-Evento 290 "${nome} : desfazer falhou; a impressora foi recriada como estava ($($i.PortaUrl))." 'Error'
         } else {
             $i.Acao = 'ausente'
             Write-Evento 290 "${nome} : IMPRESSORA AUSENTE. Desfazer e a volta ao PRINTSRV falharam. A proxima execucao tenta recriar a partir de $BackupArq (driver '$($b.Driver)', porta '$($b.Porta)', ip $($b.Ip))." 'Error'

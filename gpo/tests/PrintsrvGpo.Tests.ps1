@@ -1152,8 +1152,8 @@ Describe 'Import-PrintsrvMapa (modo e drivers)' {
 
 Describe 'Get-DecisaoImpressora (modo driver)' {
     $m = New-MapaDriver
-    function DecidirD($porta, $monitor = 'Internet Port', $hostPorta = '', $nome = 'Qualidade', $pendentes = @()) {
-        Get-DecisaoImpressora -Nome $nome -Porta $porta -Monitor $monitor -HostPorta $hostPorta -Mapa $m -Pendentes $pendentes
+    function DecidirD($porta, $monitor = 'Internet Port', $hostPorta = '', $nome = 'Qualidade') {
+        Get-DecisaoImpressora -Nome $nome -Porta $porta -Monitor $monitor -HostPorta $hostPorta -Mapa $m
     }
     It 'fila normal no PRINTSRV pelo IPP passa para o driver' {
         $d = DecidirD ($BASE + 'qualidade')
@@ -1177,8 +1177,8 @@ Describe 'Get-DecisaoImpressora (modo driver)' {
         $d.Acao | Should Be 'trocar'
         $d.Modo | Should Be 'driver'
     }
-    It 'TCP/IP de impressora que a contingencia mandou direto: em-contingencia' {
-        $d = DecidirD '192.86.221.99_9100' 'Standard TCP/IP Port' '192.86.221.99' -pendentes @('Qualidade')
+    It 'TCP/IP de impressora que a contingencia mandou direto (porta PRINTSRV-DIRETA-): em-contingencia' {
+        $d = DecidirD 'PRINTSRV-DIRETA-192.86.221.99' 'Standard TCP/IP Port' '192.86.221.99'
         $d.Acao | Should Be 'em-contingencia'
         $d.UrlDriver | Should Be ($BASE + 'qualidade-driver')
     }
@@ -1228,5 +1228,99 @@ Describe 'Get-DriverOriginal' {
     }
     It 'sem nada: vazio' {
         Get-DriverOriginal -Nome 'Q' -DriverAtual 'Microsoft IPP Class Driver' -Backup @() -Aceitos @('Outro') -Instalados $inst | Should Be ''
+    }
+}
+
+
+Describe 'Test-ImpressoraComoAlvo (alvo driver)' {
+    Mock -ModuleName PrintsrvGpo Get-Printer { [pscustomobject]@{ Name = 'Q'; PortName = 'http://192.86.221.216:631/printers/qualidade-driver'; DriverName = 'Canon Generic Plus UFR II V240' } }
+    It 'confere porta = URL e o driver' {
+        Test-ImpressoraComoAlvo -Nome 'Q' -Alvo @{ Tipo = 'driver'; Url = 'http://192.86.221.216:631/printers/qualidade-driver'; Driver = 'Canon Generic Plus UFR II V240' } | Should Be $true
+    }
+    It 'driver diferente nao conta' {
+        Test-ImpressoraComoAlvo -Nome 'Q' -Alvo @{ Tipo = 'driver'; Url = 'http://192.86.221.216:631/printers/qualidade-driver'; Driver = 'Microsoft IPP Class Driver' } | Should Be $false
+    }
+}
+
+Describe 'Invoke-ParaDriver' {
+    $url = 'http://192.86.221.216:631/printers/qualidade-driver'
+    $drv = 'Canon Generic Plus UFR II V240'
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:PD.Existe = $null }
+    Mock -ModuleName PrintsrvGpo Get-Printer { $global:PD.Existe }
+    Mock -ModuleName PrintsrvGpo Test-IppModernoDisponivel { $false }
+    Mock -ModuleName PrintsrvGpo Start-Process {
+        $global:PD.Chamadas += ,([string]$ArgumentList)
+        if ($global:PD.DriverOk -and [string]$ArgumentList -match '/m "Canon') { $global:PD.Existe = [pscustomobject]@{ Name = 'Q'; PortName = $url; DriverName = $drv } }
+        if ([string]$ArgumentList -match '/m "Microsoft IPP Class Driver"') { $global:PD.Existe = [pscustomobject]@{ Name = 'Q'; PortName = 'http://192.86.221.216:631/printers/qualidade'; DriverName = 'Microsoft IPP Class Driver' } }
+        [pscustomobject]@{ HasExited = $true }
+    }
+    It "cria com printui, a URL -driver e o driver original: 'ok'" {
+        $global:PD = @{ Existe = [pscustomobject]@{ Name = 'Q'; PortName = 'x'; DriverName = 'y' }; DriverOk = $true; Chamadas = @() }
+        Invoke-ParaDriver -Nome 'Q' -Url $url -Driver $drv -Volta @{ Tipo = 'ipp'; Url = 'http://192.86.221.216:631/printers/qualidade'; Moderno = $false } -EsperaSegundos 1 | Should Be 'ok'
+        $global:PD.Chamadas[0] | Should Match ([regex]::Escape('/r "' + $url + '" /m "' + $drv + '"'))
+    }
+    It "falhando, recria a porta anterior: 'revertido'" {
+        $global:PD = @{ Existe = [pscustomobject]@{ Name = 'Q'; PortName = 'x'; DriverName = 'y' }; DriverOk = $false; Chamadas = @() }
+        Invoke-ParaDriver -Nome 'Q' -Url $url -Driver $drv -Volta @{ Tipo = 'ipp'; Url = 'http://192.86.221.216:631/printers/qualidade'; Moderno = $false } -EsperaSegundos 1 | Should Be 'revertido'
+        $global:PD.Existe.DriverName | Should Be 'Microsoft IPP Class Driver'
+    }
+}
+
+Describe 'Get-AlvosContingencia' {
+    $m = New-MapaDriver
+    $dDrv = Get-DecisaoImpressora -Nome 'Q' -Porta ($BASE + 'qualidade-driver') -Monitor 'Internet Port' -Mapa $m
+    It 'modo driver, ida: porta TCP/IP RAW PRINTSRV-DIRETA-<ip> com o mesmo driver' {
+        $a = Get-AlvosContingencia -Decisao $dDrv -Ida $true -Driver 'Canon Generic Plus UFR II V240' -PortaAtual ($BASE + 'qualidade-driver') -PortaUrl ($BASE + 'qualidade-driver') -Moderno $false -IppModerno $true
+        $a.Alvo.Tipo | Should Be 'porta'
+        $a.Alvo.Porta | Should Be 'PRINTSRV-DIRETA-192.86.221.99'
+        $a.Alvo.Ip | Should Be '192.86.221.99'
+        $a.Alvo.Driver | Should Be 'Canon Generic Plus UFR II V240'
+        $a.Volta.Tipo | Should Be 'driver'
+        $a.Volta.Url | Should Be ($BASE + 'qualidade-driver')
+        $a.Host | Should Be '192.86.221.99'
+        $a.PortaTcp | Should Be 9100
+    }
+    It 'modo driver, volta: fila -driver com o mesmo driver; se falhar, a porta direta' {
+        $dCont = Get-DecisaoImpressora -Nome 'Q' -Porta 'PRINTSRV-DIRETA-192.86.221.99' -Monitor 'Standard TCP/IP Port' -HostPorta '192.86.221.99' -Mapa $m
+        $a = Get-AlvosContingencia -Decisao $dCont -Ida $false -Driver 'Canon Generic Plus UFR II V240' -PortaAtual 'PRINTSRV-DIRETA-192.86.221.99' -PortaUrl 'PRINTSRV-DIRETA-192.86.221.99' -Moderno $false -IppModerno $true
+        $a.Alvo.Tipo | Should Be 'driver'
+        $a.Alvo.Url | Should Be ($BASE + 'qualidade-driver')
+        $a.Alvo.Driver | Should Be 'Canon Generic Plus UFR II V240'
+        $a.Volta.Tipo | Should Be 'porta'
+        $a.Volta.Porta | Should Be 'PRINTSRV-DIRETA-192.86.221.99'
+    }
+    It 'modo ipp: igual a antes (URL direta na ida, PRINTSRV moderno na volta)' {
+        $dIpp = Get-DecisaoImpressora -Nome 'V' -Porta ($BASE + 'validacao') -Monitor 'Internet Port' -Mapa $m
+        $ida = Get-AlvosContingencia -Decisao $dIpp -Ida $true -Driver 'Microsoft IPP Class Driver' -PortaAtual 'x' -PortaUrl ($BASE + 'validacao') -Moderno $true -IppModerno $true
+        $ida.Alvo.Tipo | Should Be 'ipp'
+        $ida.Alvo.Url | Should Be 'http://192.86.221.177:631/ipp/print'
+        $ida.Alvo.Moderno | Should Be $false
+        $ida.Volta.Url | Should Be ($BASE + 'validacao')
+        $ida.Volta.Moderno | Should Be $true
+        $volta = Get-AlvosContingencia -Decisao $dIpp -Ida $false -Driver 'Microsoft IPP Class Driver' -PortaAtual 'x' -PortaUrl 'http://192.86.221.177:631/ipp/print' -Moderno $false -IppModerno $true
+        $volta.Alvo.Url | Should Be ($BASE + 'validacao')
+        $volta.Alvo.Moderno | Should Be $true
+    }
+}
+
+Describe 'Test-RestamNoPrintsrv (modo driver)' {
+    It 'ja-no-driver conta como no PRINTSRV' { Test-RestamNoPrintsrv -Acoes @('ignorar', 'ja-no-driver') | Should Be $true }
+    It 'para-driver tambem' { Test-RestamNoPrintsrv -Acoes @('para-driver') | Should Be $true }
+}
+
+Describe 'Invoke-DesfazerImpressora (volta informada)' {
+    Mock -ModuleName PrintsrvGpo Remove-Printer { $global:DZ = $null }
+    Mock -ModuleName PrintsrvGpo Get-Printer { $global:DZ }
+    Mock -ModuleName PrintsrvGpo Get-PrinterPort { $null }
+    Mock -ModuleName PrintsrvGpo Add-PrinterPort { }
+    Mock -ModuleName PrintsrvGpo Add-Printer { }
+    Mock -ModuleName PrintsrvGpo Start-Process {
+        if ([string]$ArgumentList -match '/m "Canon') { $global:DZ = [pscustomobject]@{ Name = 'Q'; PortName = 'http://192.86.221.216:631/printers/qualidade-driver'; DriverName = 'Canon Generic Plus UFR II V240' } }
+        [pscustomobject]@{ HasExited = $true }
+    }
+    It "backup falhando, volta para a fila -driver com o driver original: 'revertido'" {
+        $global:DZ = [pscustomobject]@{ Name = 'Q'; PortName = 'x'; DriverName = 'y' }
+        $volta = @{ Tipo = 'driver'; Url = 'http://192.86.221.216:631/printers/qualidade-driver'; Driver = 'Canon Generic Plus UFR II V240' }
+        Invoke-DesfazerImpressora -Nome 'Q' -Driver 'Canon Generic Plus UFR II V240' -Porta '192.86.221.99' -Ip '192.86.221.99' -UrlAtual 'x' -Volta $volta -EsperaSegundos 1 | Should Be 'revertido'
     }
 }
