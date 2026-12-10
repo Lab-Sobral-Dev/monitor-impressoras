@@ -1324,3 +1324,45 @@ Describe 'Invoke-DesfazerImpressora (volta informada)' {
         Invoke-DesfazerImpressora -Nome 'Q' -Driver 'Canon Generic Plus UFR II V240' -Porta '192.86.221.99' -Ip '192.86.221.99' -UrlAtual 'x' -Volta $volta -EsperaSegundos 1 | Should Be 'revertido'
     }
 }
+
+
+Describe 'Get-PlanoSetor' {
+    function Imp($nome, $driver, $porta, $monitor, $ip) { [pscustomobject]@{ Nome = $nome; Driver = $driver; Porta = $porta; Monitor = $monitor; Ip = $ip } }
+    $canon = @('Canon GX7000 series (Manutenção)', 'Canon GX7000 (Manutenção) - Frente e Verso')
+    $lista = @(
+        (Imp 'Canon GX7000 series (Manutenção)' 'Canon GX7000 series' 'http://192.86.221.216:631/printers/manutencao-driver' 'Internet Port' '192.86.221.180'),
+        (Imp 'Canon GX7000 (Manutenção) - Frente e Verso' 'Canon GX7000 series' 'http://192.86.221.216:631/printers/manutencao-driver' 'Internet Port' '192.86.221.180'),
+        (Imp 'Microsoft Print to PDF' 'Microsoft Print To PDF' 'PORTPROMPT:' 'Local Monitor' ''),
+        (Imp 'RustDesk Printer' 'RustDesk v4 Printer Driver' 'RustDesk Printer' 'Local Monitor' ''),
+        (Imp 'Argox O4-250 PPLA' 'Argox O4-250 PPLA' 'USB001' 'Dynamic Print Monitor' ''),
+        (Imp 'Fax' 'Microsoft Shared Fax Driver' 'SHRFAX:' 'Microsoft Shared Fax Monitor' ''),
+        (Imp 'Canon GX7000 series FAX' 'Canon GX7000 series FAX' 'WSD-1' 'WSD Port Monitor' ''),
+        (Imp 'MF650C Series' 'Microsoft IPP Class Driver' 'WSD-2' 'IPP moderno' '192.86.221.130'),
+        (Imp 'Canon GX7000 series' 'Canon GX7000 series' 'WSD-3' 'WSD Port Monitor' ''),
+        (Imp 'Canon GX7000 Frente' 'Canon GX7000 series' '192.86.221.180' 'TCPMON.DLL' '192.86.221.180'),
+        (Imp 'EPSON WF-C5790 Series (FAX)' 'EPSON WF-C5790 Series (FAX)' 'EP1' 'EpsonNet Print Port' '')
+    )
+    $plano = Get-PlanoSetor -Impressoras $lista -IpSetor '192.86.221.180' -Canonicas $canon -DriversSetor @('Canon GX7000 series')
+    function Acao($n) { ($plano | Where-Object { $_.Nome -eq $n }).Acao }
+    function Para($n) { ($plano | Where-Object { $_.Nome -eq $n }).PadraoPara }
+    It 'mantem as impressoras do setor' { Acao 'Canon GX7000 series (Manutenção)' | Should Be 'manter'; Acao 'Canon GX7000 (Manutenção) - Frente e Verso' | Should Be 'manter' }
+    It 'mantem virtuais, USB e o fax do Windows' {
+        Acao 'Microsoft Print to PDF' | Should Be 'manter'; Acao 'RustDesk Printer' | Should Be 'manter'
+        Acao 'Argox O4-250 PPLA' | Should Be 'manter'; Acao 'Fax' | Should Be 'manter'
+    }
+    It 'mantem o fax do equipamento do setor (mesmo modelo)' { Acao 'Canon GX7000 series FAX' | Should Be 'manter' }
+    It 'remove fax de outro equipamento' { Acao 'EPSON WF-C5790 Series (FAX)' | Should Be 'remover' }
+    It 'remove impressora de outro setor e manda o padrao para a do setor' {
+        Acao 'MF650C Series' | Should Be 'remover'
+        Para 'MF650C Series' | Should Be 'Canon GX7000 series (Manutenção)'
+    }
+    It 'remove copia do equipamento do setor; nome com frente vai para a Frente e Verso' {
+        Acao 'Canon GX7000 Frente' | Should Be 'remover'
+        Para 'Canon GX7000 Frente' | Should Be 'Canon GX7000 (Manutenção) - Frente e Verso'
+    }
+    It 'remove copia sem IP confirmado' { Acao 'Canon GX7000 series' | Should Be 'remover' }
+    It 'sem nenhuma canonica no PC nao remove nada' {
+        $p2 = Get-PlanoSetor -Impressoras @($lista | Select-Object -Skip 2) -IpSetor '192.86.221.180' -Canonicas $canon -DriversSetor @('Canon GX7000 series')
+        @($p2 | Where-Object { $_.Acao -eq 'remover' }).Count | Should Be 0
+    }
+}

@@ -602,6 +602,42 @@ function Invoke-ParaDriver {
         -Alvo @{ Tipo = 'driver'; Url = $Url; Driver = $Driver } -Volta $Volta -Reserva $Reserva
 }
 
+function Get-PlanoSetor {
+    # Deixar o PC so com a impressora do setor: o que fica e o que sai.
+    #  Fica: as $Canonicas, virtuais (PDF/OneNote/XPS/acesso remoto/arquivo), as ligadas no PC (USB/porta dinamica),
+    #        o fax do Windows e o fax do equipamento do setor (IP do setor ou, sem IP, o mesmo modelo).
+    #  Sai: o resto (outros setores, copias do equipamento do setor, equipamento sem IP confirmado).
+    #  PadraoPara: a canonica que assume o padrao de quem usava a removida (nome com frente/verso -> a Frente e Verso).
+    #  Sem nenhuma canonica no PC: nada sai (ninguem fica sem impressora).
+    param([object[]]$Impressoras, [string]$IpSetor, [string[]]$Canonicas, [string[]]$DriversSetor = @())
+    $existentes = @($Impressoras | ForEach-Object { [string]$_.Nome })
+    $canonPresentes = @($Canonicas | Where-Object { $existentes -contains $_ })
+    $fv = $canonPresentes | Where-Object { $_ -match 'Frente e Verso' } | Select-Object -First 1
+    $normal = $canonPresentes | Where-Object { $_ -notmatch 'Frente e Verso' } | Select-Object -First 1
+    if (-not $normal) { $normal = $canonPresentes | Select-Object -First 1 }
+    $plano = @()
+    foreach ($i in @($Impressoras)) {
+        $nome = [string]$i.Nome; $drv = [string]$i.Driver; $porta = [string]$i.Porta; $mon = [string]$i.Monitor; $ip = [string]$i.Ip
+        $acao = 'remover'; $motivo = ''
+        if ($Canonicas -contains $nome) { $acao = 'manter'; $motivo = 'impressora do setor' }
+        elseif ($mon -eq 'Local Monitor' -or @('PORTPROMPT:', 'nul:', 'FILE:') -contains $porta -or $nome -match 'PDF|OneNote|XPS|RustDesk|AnyDesk') { $acao = 'manter'; $motivo = 'virtual' }
+        elseif ($porta -match '^(USB|DOT4|LPT|COM)\d' -or $mon -match 'Dynamic Print Monitor|USB') { $acao = 'manter'; $motivo = 'ligada no PC' }
+        elseif (Test-ImpressoraFax -Nome $nome -Driver $drv) {
+            $mesmoModelo = @($DriversSetor | Where-Object { $_ -and $drv -like ($_ + '*') }).Count -gt 0
+            if ($drv -match 'Microsoft Shared Fax') { $acao = 'manter'; $motivo = 'fax do Windows' }
+            elseif ($ip -eq $IpSetor -or ($ip -eq '' -and $mesmoModelo)) { $acao = 'manter'; $motivo = 'fax do equipamento do setor' }
+            else { $motivo = 'fax de outro equipamento' }
+        } elseif ($ip -eq $IpSetor) { $motivo = 'copia da impressora do setor' }
+        elseif ($ip -eq '') { $motivo = 'equipamento sem IP confirmado' }
+        else { $motivo = "outro setor ($ip)" }
+        if ($acao -eq 'remover' -and $canonPresentes.Count -eq 0) { $acao = 'manter'; $motivo = 'sem a impressora do setor no PC: ' + $motivo }
+        $para = ''
+        if ($acao -eq 'remover') { $para = if ($fv -and $nome -match 'frente|verso|duplex') { $fv } else { $normal } }
+        $plano += [pscustomobject]@{ Nome = $nome; Acao = $acao; Motivo = $motivo; PadraoPara = [string]$para; Ip = $ip; Driver = $drv; Porta = $porta }
+    }
+    return $plano
+}
+
 function Get-AlvosContingencia {
     # Alvo e volta de uma impressora na contingencia.
     #  Ida (PRINTSRV fora): ipp -> URL IPP direta; driver -> porta TCP/IP RAW PRINTSRV-DIRETA-<ip> (9100), mesmo driver.
@@ -966,4 +1002,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal, Invoke-ParaDriver, Get-AlvosContingencia -Variable PRINTSRV_BASE, MONITORES_FABRICANTE, PORTA_CONTINGENCIA
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal, Invoke-ParaDriver, Get-AlvosContingencia, Get-PlanoSetor -Variable PRINTSRV_BASE, MONITORES_FABRICANTE, PORTA_CONTINGENCIA
