@@ -447,6 +447,16 @@ const dbReady = new Promise(resolve => {
             documento TEXT,
             registrado_em TEXT DEFAULT (datetime('now'))
         )`);
+        // Contagem real (job_pages.log do PRINTSRV) por impressora+trabalho. Ela pode chegar numa coleta
+        // diferente da linha do page_log: fica guardada para casar nos dois sentidos.
+        db.run(`CREATE TABLE IF NOT EXISTS impressoes_contagem (
+            impressora TEXT NOT NULL,
+            job_id INTEGER NOT NULL,
+            paginas INTEGER,
+            copias INTEGER,
+            registrado_em TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (impressora, job_id)
+        )`);
         db.run(`CREATE TABLE IF NOT EXISTS impressoes_cursor (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             last_line INTEGER NOT NULL DEFAULT 0,
@@ -651,6 +661,8 @@ const RETENCAO_HISTORICO = [
     { tabela: 'historico_tinta',   coluna: 'coletado_em',   dias: 2 * 365 },
     { tabela: 'historico_status',  coluna: 'registrado_em', dias: 2 * 365 },
     { tabela: 'historico_paginas', coluna: 'coletado_em',   dias: 6 * 365 },
+    // contagem do PRINTSRV só serve para casar com a impressão nas coletas seguintes
+    { tabela: 'impressoes_contagem', coluna: 'registrado_em', dias: 7 },
 ];
 
 async function limparHistoricoAntigo(agora = Date.now()) {
@@ -805,16 +817,22 @@ async function coletarImpressoesAgora() {
         buscarJobPages(cursor.last_line_jobpages)
     ]);
 
-    // job_pages.log (backend SNMP 'pagecount') tem a contagem real de página/cópia.
-    // O page_log nativo do CUPS, pra fila raw, grava o literal "total" no lugar do
-    // número de página -- nunca conta de verdade. Indexa por impressora+job pra
-    // sobrescrever pagina/copias do page_log com o valor real quando existir.
-    const contagemReal = new Map();
+    // job_pages.log (backend 'pagecount': documento ou SNMP) tem a contagem real de página/cópia.
+    // O page_log nativo do CUPS, pra fila raw, grava o literal "total" no lugar do número de
+    // página -- nunca conta de verdade. A contagem é guardada em impressoes_contagem e casa com
+    // a impressão por impressora+trabalho, chegue ela antes ou depois (coletas diferentes).
     if (jobPages && Array.isArray(jobPages.lines)) {
         for (const linha of jobPages.lines) {
             const p = parsePageLogLine(linha);
-            if (!p || p.jobId === null) continue;
-            contagemReal.set(`${p.impressora}::${p.jobId}`, p);
+            if (!p || p.jobId === null || p.pagina === null) continue;
+            await executar(
+                `INSERT OR REPLACE INTO impressoes_contagem (impressora, job_id, paginas, copias) VALUES (?, ?, ?, ?)`,
+                [p.impressora, p.jobId, p.pagina, p.copias]);
+            // Impressão que já chegou numa coleta anterior (só as recentes: o número do trabalho se repete)
+            await executar(
+                `UPDATE impressoes SET paginas = ?, copias = ?
+                 WHERE impressora = ? AND job_id = ? AND registrado_em >= datetime('now', '-2 days')`,
+                [p.pagina, p.copias, p.impressora, p.jobId]);
         }
     }
 
@@ -822,8 +840,11 @@ async function coletarImpressoesAgora() {
         for (const linha of pageLog.lines) {
             const p = parsePageLogLine(linha);
             if (!p) continue;
-            const real = p.jobId !== null ? contagemReal.get(`${p.impressora}::${p.jobId}`) : null;
-            const paginas = real ? real.pagina : p.pagina;
+            const real = p.jobId === null ? null : (await consultarTodos(
+                `SELECT paginas, copias FROM impressoes_contagem
+                 WHERE impressora = ? AND job_id = ? AND registrado_em >= datetime('now', '-2 days')`,
+                [p.impressora, p.jobId]))[0];
+            const paginas = real ? real.paginas : p.pagina;
             const copias = real ? real.copias : p.copias;
             await new Promise((resolve, reject) => {
                 db.run(

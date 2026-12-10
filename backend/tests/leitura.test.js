@@ -85,7 +85,7 @@ describe('limparHistoricoAntigo', () => {
 
     it('remove tinta/status com mais de 2 anos e páginas com mais de 6 anos', async () => {
         const removidas = await limparHistoricoAntigo(AGORA);
-        expect(removidas).toEqual({ historico_tinta: 1, historico_status: 1, historico_paginas: 1 });
+        expect(removidas).toEqual({ historico_tinta: 1, historico_status: 1, historico_paginas: 1, impressoes_contagem: 0 });
         expect(await contar('historico_tinta')).toBe(2);
         expect(await contar('historico_status')).toBe(2);
         // 3 anos de páginas continuam: o relatório anual consulta até 5 anos

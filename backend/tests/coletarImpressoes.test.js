@@ -47,6 +47,10 @@ function limparImpressoes() {
     });
 }
 
+function limparContagens() {
+    return new Promise((resolve) => db.run('DELETE FROM impressoes_contagem', () => resolve()));
+}
+
 function zerarCursor() {
     return new Promise((resolve, reject) => {
         db.run('UPDATE impressoes_cursor SET last_line = 0, last_line_jobpages = 0 WHERE id = 1',
@@ -70,6 +74,7 @@ beforeEach(async () => {
     jobPagesLines = [];
     await limparImpressoes();
     await zerarCursor();
+    await limparContagens();
 });
 
 afterAll(() => new Promise((resolve) => {
@@ -77,6 +82,36 @@ afterAll(() => new Promise((resolve) => {
 }));
 
 describe('coletarImpressoes', () => {
+    it('contagem que chega numa coleta DEPOIS da impressão atualiza a linha (fila -driver)', async () => {
+        pageLogLines = ['"qualidade-driver|jsilva|50|[10/Dec/2026:15:00:00 +0000]|total|0|192.86.221.55|os.pdf"'];
+        await coletarImpressoes();
+        jobPagesLines = ['qualidade-driver|jsilva|50|[10/Dec/2026:15:00:05 +0000]|3|2||os.pdf'];
+        await coletarImpressoes();
+
+        const rows = await runQuery('SELECT paginas, copias FROM impressoes');
+        expect(rows).toEqual([{ paginas: 3, copias: 2 }]);
+    });
+
+    it('contagem que chega numa coleta ANTES da impressão é usada quando ela chega', async () => {
+        jobPagesLines = ['qualidade-driver|jsilva|51|[10/Dec/2026:15:00:05 +0000]|4|1||os.pdf'];
+        await coletarImpressoes();
+        pageLogLines = ['"qualidade-driver|jsilva|51|[10/Dec/2026:15:00:06 +0000]|total|0|192.86.221.55|os.pdf"'];
+        await coletarImpressoes();
+
+        const rows = await runQuery('SELECT paginas, copias FROM impressoes');
+        expect(rows).toEqual([{ paginas: 4, copias: 1 }]);
+    });
+
+    it('contagem guardada não vale para outra impressora com o mesmo número de trabalho', async () => {
+        jobPagesLines = ['rh-driver|ana|52|[10/Dec/2026:15:00:05 +0000]|9|1||x.pdf'];
+        await coletarImpressoes();
+        pageLogLines = ['"qualidade-driver|jsilva|52|[10/Dec/2026:15:00:06 +0000]|total|1|192.86.221.55|os.pdf"'];
+        await coletarImpressoes();
+
+        const rows = await runQuery('SELECT paginas, copias FROM impressoes');
+        expect(rows).toEqual([{ paginas: null, copias: 1 }]);
+    });
+
     it('duas coletas ao mesmo tempo não gravam a mesma impressão duas vezes', async () => {
         pageLogLines = ['"PIXMA130|jsilva|7|[09/Sep/2026:15:00:00 +0000]|1|1|LABTI07|doc.pdf"'];
 

@@ -1,7 +1,7 @@
 'use strict';
 
 // Páginas impressas por setor e por dia (Relatórios → Auditoria → Impressões por setor).
-// A fila do PRINTSRV tem o nome do setor; a "<fila>-frente-verso" soma no mesmo setor.
+// A fila do PRINTSRV tem o nome do setor; "<fila>-frente-verso" e "<fila>-driver" somam no mesmo setor.
 
 const SETORES = {
     'almoxarifado': 'Almoxarifado',
@@ -24,7 +24,7 @@ const OUTROS = 'Outros';
 const FUSO_HORAS = -3;
 
 function setorDaFila(fila) {
-    const base = String(fila || '').trim().toLowerCase().replace(/-frente-verso$/, '');
+    const base = String(fila || '').trim().toLowerCase().replace(/-(frente-verso|driver)$/, '');
     return SETORES[base] || OUTROS;
 }
 

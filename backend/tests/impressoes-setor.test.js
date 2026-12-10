@@ -13,6 +13,10 @@ describe('setorDaFila', () => {
         expect(setorDaFila('manutencao-frente-verso')).toBe('Manutenção');
         expect(setorDaFila('fisico-quimico-frente-verso')).toBe('Físico-Químico');
     });
+    it('fila -driver (driver original) entra no setor', () => {
+        expect(setorDaFila('qualidade-driver')).toBe('Qualidade');
+        expect(setorDaFila('manutencao-driver')).toBe('Manutenção');
+    });
     it('fila que não é de setor vai para Outros', () => {
         expect(setorDaFila('PIXMA130')).toBe('Outros');
         expect(setorDaFila('TESTE captura')).toBe('Outros');
