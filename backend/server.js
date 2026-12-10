@@ -777,8 +777,22 @@ function buscarJobPages(sinceLine) {
     return buscarLogRemoto('/api/jobpages', sinceLine);
 }
 
+// Coleta a cada minuto: a busca é incremental (cursor), então é leve. A trava
+// impede duas coletas ao mesmo tempo (gravariam as mesmas linhas duas vezes).
+const INTERVALO_COLETA_IMPRESSOES_MS = 60 * 1000;
+let coletandoImpressoes = false;
+
 async function coletarImpressoes() {
-    if (!PAGELOG_API_URL || !PAGELOG_API_TOKEN) return;
+    if (!PAGELOG_API_URL || !PAGELOG_API_TOKEN || coletandoImpressoes) return;
+    coletandoImpressoes = true;
+    try {
+        await coletarImpressoesAgora();
+    } finally {
+        coletandoImpressoes = false;
+    }
+}
+
+async function coletarImpressoesAgora() {
 
     const cursor = await new Promise((resolve, reject) => {
         db.get('SELECT last_line, last_line_jobpages FROM impressoes_cursor WHERE id = 1', [],
@@ -1783,8 +1797,8 @@ if (require.main === module) {
         setInterval(coletarHistorico, 60 * 60 * 1000).unref();
 
         if (PAGELOG_API_URL && PAGELOG_API_TOKEN) {
-            coletarImpressoes();
-            setInterval(coletarImpressoes, 5 * 60 * 1000).unref();
+            coletarImpressoes().catch(err => console.error('Coleta de impressões:', err.message));
+            setInterval(() => coletarImpressoes().catch(err => console.error('Coleta de impressões:', err.message)), INTERVALO_COLETA_IMPRESSOES_MS).unref();
             coletarConteudosEAlcance();
             setInterval(coletarConteudosEAlcance, 5 * 60 * 1000).unref();
         }

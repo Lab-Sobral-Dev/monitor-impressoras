@@ -77,6 +77,15 @@ afterAll(() => new Promise((resolve) => {
 }));
 
 describe('coletarImpressoes', () => {
+    it('duas coletas ao mesmo tempo não gravam a mesma impressão duas vezes', async () => {
+        pageLogLines = ['"PIXMA130|jsilva|7|[09/Sep/2026:15:00:00 +0000]|1|1|LABTI07|doc.pdf"'];
+
+        await Promise.all([coletarImpressoes(), coletarImpressoes()]);
+
+        const rows = await runQuery('SELECT * FROM impressoes');
+        expect(rows).toHaveLength(1);
+    });
+
     it('usa a contagem real do job_pages.log quando o page_log só traz "total" (fila raw)', async () => {
         pageLogLines = [
             '"PIXMA130|vsantos|1|[09/Sep/2026:14:41:43 +0000]|total|0|192.86.221.55|Página de teste"'
