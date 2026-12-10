@@ -85,7 +85,8 @@ class BackendCapturaTest(unittest.TestCase):
 
     def test_socket_e_ipps(self):
         for job, uri, esquema, ip in [(7, 'captura:socket://192.86.221.20:9100', 'socket', '192.86.221.20'),
-                                      (8, 'captura:ipps://192.86.221.8/ipp/print', 'ipps', '192.86.221.8')]:
+                                      (8, 'captura:ipps://192.86.221.8/ipp/print', 'ipps', '192.86.221.8'),
+                                      (9, 'captura:pagecount://192.86.221.99:9100', 'pagecount', '192.86.221.99')]:
             self.chamadas.clear()
             self.spool_doc(job, 1, b'x')
             self.rodar([uri, str(job), 'u', 't', '1', ''], {'DEVICE_URI': uri, 'PRINTER': 'q'})

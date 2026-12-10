@@ -2,7 +2,7 @@
 """Backend CUPS 'captura': copia o documento original do spool do CUPS para
 a pasta de captura (lida depois pelo worker) e repassa o job ao backend real.
 
-device-uri = captura:<uri real> (ipp, ipps ou socket). O CUPS chama este
+device-uri = captura:<uri real> (ipp, ipps, socket ou pagecount). O CUPS chama este
 backend com argv = [device-uri, job-id, user, title, copies, options, (arquivo)]
 e as variaveis DEVICE_URI e PRINTER. Depois da copia, faz execve no backend
 real com a uri real, entao a impressao nunca depende da captura: qualquer
@@ -17,7 +17,7 @@ import time
 from urllib.parse import urlparse
 
 PREFIXO = 'captura:'
-ESQUEMAS = ('ipp', 'ipps', 'socket')
+ESQUEMAS = ('ipp', 'ipps', 'socket', 'pagecount')
 ESPACO_MINIMO = 1024 ** 3  # abaixo disso a captura e pulada
 
 
