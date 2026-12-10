@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cria/atualiza as filas CUPS do filas.conf com o backend de captura.
 # Uso: filas.sh [arquivo]   (FILAS_DRY=1 só imprime os comandos)
+# Linha do arquivo: fila;uri;modelo[;opcao=valor opcao=valor]  (opções vão para lpadmin -o)
 # Idempotente: rodar de novo recria/atualiza as mesmas filas.
 set -u
 
@@ -150,10 +151,21 @@ while IFS= read -r linha || [ -n "$linha" ]; do
   case "$linha" in ''|\#*|[[:space:]]*\#*) continue ;; esac
   [ -z "${linha//[[:space:]]/}" ] && continue
 
-  IFS=';' read -r fila uri modelo extra <<< "$linha"
-  fila="$(aparar "$fila")"; uri="$(aparar "$uri")"; modelo="$(aparar "$modelo")"
+  IFS=';' read -r fila uri modelo opcoes extra <<< "$linha"
+  fila="$(aparar "$fila")"; uri="$(aparar "$uri")"; modelo="$(aparar "$modelo")"; opcoes="$(aparar "${opcoes:-}")"
   if [ -z "${fila:-}" ] || [ -z "${uri:-}" ] || [ -z "${modelo:-}" ] || [ -n "${extra:-}" ]; then
-    echo "FALHOU ${fila:-?}: linha inválida (esperado fila;uri;modelo): $linha"
+    echo "FALHOU ${fila:-?}: linha inválida (esperado fila;uri;modelo[;opcoes]): $linha"
+    falhou=$((falhou + 1))
+    continue
+  fi
+  # Opções: "nome=valor nome=valor", só letras, números e . _ , - (vão para lpadmin -o, sem shell)
+  args_opcoes=()
+  opcao_ruim=""
+  for o in $opcoes; do
+    if [[ "$o" =~ ^[A-Za-z0-9_-]+=[A-Za-z0-9._,-]+$ ]]; then args_opcoes+=(-o "$o"); else opcao_ruim="$o"; fi
+  done
+  if [ -n "$opcao_ruim" ]; then
+    echo "FALHOU $fila: opção inválida: $opcao_ruim"
     falhou=$((falhou + 1))
     continue
   fi
@@ -188,6 +200,12 @@ while IFS= read -r linha || [ -n "$linha" ]; do
     grep -Eq '^\*ColorModel RGB[/:]' "$PPD_DIR/$fila.ppd" 2>/dev/null && cor="$cor -o ColorModel=RGB"
     # shellcheck disable=SC2086
     executar lpadmin -p "$fila" $cor || echo "  $fila: aviso: não consegui pôr colorido como padrão: $ERRO"
+  fi
+  if [ "${#args_opcoes[@]}" -gt 0 ] && ! executar lpadmin -p "$fila" "${args_opcoes[@]}"; then
+    echo "FALHOU $fila: lpadmin (opções $opcoes): $ERRO"
+    desfazer "$fila" "$anterior"
+    falhou=$((falhou + 1))
+    continue
   fi
   if ! executar cupsenable "$fila"; then
     echo "FALHOU $fila: cupsenable: $ERRO"

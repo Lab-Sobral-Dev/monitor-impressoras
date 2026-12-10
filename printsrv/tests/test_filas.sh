@@ -200,4 +200,36 @@ cp "$TMP/lpadmin.padrao" "$TMP/bin/lpadmin"
 rodar "$TMP/morta.conf" >/dev/null
 confere "erro da impressora nao e repetido" "1" "$(grep -c '^lpadmin -p morta -E' "$LOG")"
 
+# 4o campo opcional: opcoes da fila (lpadmin -o), depois da captura e antes do cupsenable
+printf 'rh-fv;ipp://192.86.221.13/ipp/print;everywhere;sides-default=two-sided-long-edge print-scaling-default=fit\n' > "$TMP/opc.conf"
+: > "$LOG"
+SAIDA10="$(rodar "$TMP/opc.conf")"
+confere "fila com opcoes fica ok" "OK 1 / FALHOU 0" "$(printf '%s\n' "$SAIDA10" | tail -n1)"
+ESPERADO_OPC="lpadmin -p rh-fv -v captura:ipp://192.86.221.13/ipp/print
+lpadmin -p rh-fv -o sides-default=two-sided-long-edge -o print-scaling-default=fit
+cupsenable rh-fv"
+confere "opcoes aplicadas apos a captura" "$ESPERADO_OPC" "$(grep -E '^(lpadmin -p rh-fv -(v captura|o)|cupsenable rh-fv)' "$LOG")"
+
+# Opcao com caractere perigoso: linha invalida, nada chamado
+printf 'rh-fv;ipp://192.86.221.13/ipp/print;everywhere;sides-default=x;rm -rf /\n' > "$TMP/opcruim.conf"
+printf 'rh-fv;ipp://192.86.221.13/ipp/print;everywhere;sides-default=$(id)\n' > "$TMP/opcruim2.conf"
+: > "$LOG"
+confere "5 campos e invalido" "OK 0 / FALHOU 1" "$(rodar "$TMP/opcruim.conf" | tail -n1)"
+confere "opcao com \$() e invalida" "OK 0 / FALHOU 1" "$(rodar "$TMP/opcruim2.conf" | tail -n1)"
+confere "opcao invalida nao chama lpadmin" "0" "$(grep -c '^lpadmin' "$LOG")"
+
+# Falha ao aplicar opcao: desfaz a fila nova
+cat > "$TMP/bin/lpadmin" <<EOS
+#!/usr/bin/env bash
+echo "lpadmin \$*" >> "$LOG"
+case "\$*" in *-o\ sides-default*) echo "lpadmin: opcao recusada" >&2; exit 1;; esac
+exit 0
+EOS
+: > "$LOG"
+SAIDA11="$(rodar "$TMP/opc.conf")"
+confere "falha na opcao conta como falha" "OK 0 / FALHOU 1" "$(printf '%s\n' "$SAIDA11" | tail -n1)"
+confere "falha na opcao remove fila nova" "lpadmin -x rh-fv" "$(grep '^lpadmin' "$LOG" | tail -n1)"
+confere "falha na opcao nao habilita" "0" "$(grep -c '^cupsenable rh-fv' "$LOG")"
+cp "$TMP/lpadmin.padrao" "$TMP/bin/lpadmin"
+
 [ "$FALHAS" -eq 0 ] && echo "TODOS OK" || { echo "$FALHAS falha(s)"; exit 1; }
