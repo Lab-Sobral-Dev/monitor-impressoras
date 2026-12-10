@@ -11,3 +11,4 @@ ip;fila;direta
 192.86.221.8;recepcao;
 192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print
 192.86.221.130;ti-marketing;http://192.86.221.130:631/ipp/print
+192.86.221.177;validacao;http://192.86.221.177:631/ipp/print
