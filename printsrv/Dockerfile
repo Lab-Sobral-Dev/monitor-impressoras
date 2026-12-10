@@ -12,7 +12,7 @@ RUN apt-get update && \
     tar xzf /tmp/ghostpdl.tar.gz -C /tmp && \
     cd "/tmp/ghostpdl-${GHOSTPDL_VERSAO}" && \
     ./configure --without-x --disable-cups --disable-gtk --without-tesseract --without-libpaper --without-pdftoraster && \
-    make -j"$(nproc)" pcl && \
+    make -j"$(nproc)" gpcl6 && \
     install -m 0755 bin/gpcl6 /usr/local/bin/gpcl6
 
 FROM ubuntu:24.04

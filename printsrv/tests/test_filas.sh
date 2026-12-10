@@ -232,4 +232,17 @@ confere "falha na opcao remove fila nova" "lpadmin -x rh-fv" "$(grep '^lpadmin' 
 confere "falha na opcao nao habilita" "0" "$(grep -c '^cupsenable rh-fv' "$LOG")"
 cp "$TMP/lpadmin.padrao" "$TMP/bin/lpadmin"
 
+# Modelo "raw" (driver original no PC): sem -m, captura por cima do pagecount, sem passo de cor
+printf 'qualidade-driver;pagecount://192.86.221.99:9100;raw\n' > "$TMP/raw.conf"
+: > "$LOG"
+SAIDA12="$(rodar "$TMP/raw.conf")"
+confere "fila raw fica ok" "OK 1 / FALHOU 0" "$(printf '%s\n' "$SAIDA12" | tail -n1)"
+ESPERADO_RAW="lpstat -v qualidade-driver
+lpadmin -p qualidade-driver -E -v pagecount://192.86.221.99:9100 -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv
+lpadmin -p qualidade-driver -v captura:pagecount://192.86.221.99:9100
+cupsenable qualidade-driver
+cupsaccept qualidade-driver"
+confere "fila raw: chamadas sem -m e com captura:pagecount" "$ESPERADO_RAW" "$(grep -E ' qualidade-driver( |$)' "$LOG")"
+confere "fila raw: nenhum -m" "0" "$(grep -c -- '-m ' "$LOG")"
+
 [ "$FALHAS" -eq 0 ] && echo "TODOS OK" || { echo "$FALHAS falha(s)"; exit 1; }

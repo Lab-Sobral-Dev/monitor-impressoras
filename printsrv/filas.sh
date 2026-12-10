@@ -2,6 +2,7 @@
 # Cria/atualiza as filas CUPS do filas.conf com o backend de captura.
 # Uso: filas.sh [arquivo]   (FILAS_DRY=1 só imprime os comandos)
 # Linha do arquivo: fila;uri;modelo[;opcao=valor opcao=valor]  (opções vão para lpadmin -o)
+# modelo "raw": fila crua (driver original no PC), sem PPD e sem conversão.
 # Idempotente: rodar de novo recria/atualiza as mesmas filas.
 set -u
 
@@ -181,7 +182,10 @@ while IFS= read -r linha || [ -n "$linha" ]; do
     fi
     anterior="$ANTERIOR"
   fi
-  if ! executar lpadmin -p "$fila" -E -v "$uri" -m "$modelo" -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv; then
+  # Modelo "raw" (driver original no PC): a fila não converte nada, só repassa (sem -m).
+  args_modelo=(-m "$modelo")
+  [ "$modelo" = "raw" ] && args_modelo=()
+  if ! executar lpadmin -p "$fila" -E -v "$uri" "${args_modelo[@]}" -o printer-is-shared=true -o printer-error-policy=retry-job -o printer-op-policy=printsrv; then
     echo "FALHOU $fila: lpadmin (driver/impressora): $ERRO"
     desfazer "$fila" "$anterior"
     falhou=$((falhou + 1))
@@ -195,7 +199,7 @@ while IFS= read -r linha || [ -n "$linha" ]; do
   fi
   # Impressora colorida: colorido como padrão. O IPP Everywhere da Canon MF650C vem com cinza
   # (print-color-mode=monochrome) e tudo saía preto e branco. Falha aqui só avisa.
-  if [ "$DRY" != "1" ] && grep -q '^\*ColorDevice: True' "$PPD_DIR/$fila.ppd" 2>/dev/null; then
+  if [ "$DRY" != "1" ] && [ "$modelo" != "raw" ] && grep -q '^\*ColorDevice: True' "$PPD_DIR/$fila.ppd" 2>/dev/null; then
     cor="-o print-color-mode-default=color"
     grep -Eq '^\*ColorModel RGB[/:]' "$PPD_DIR/$fila.ppd" 2>/dev/null && cor="$cor -o ColorModel=RGB"
     # shellcheck disable=SC2086
