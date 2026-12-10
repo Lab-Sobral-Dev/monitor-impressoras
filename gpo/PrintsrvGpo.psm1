@@ -6,9 +6,13 @@ $PRINTSRV_BASE = 'http://192.86.221.216:631/printers/'
 $MONITORES_FABRICANTE = @('Canon MFNP Port', 'EpsonNet Print Port', 'WSD Port Monitor')
 
 function Import-PrintsrvMapa {
+    # Cabecalho 'ip;fila;direta' (antigo: modo ipp) ou 'ip;fila;direta;modo;drivers'.
+    #  modo: 'ipp' (IPP Class Driver na fila <fila>) ou 'driver' (driver original na fila <fila>-driver).
+    #  drivers: nomes de driver original aceitos para a impressora, separados por '|'.
     param([Parameter(Mandatory)][string]$Caminho)
     $linhas = @(Get-Content -LiteralPath $Caminho -Encoding UTF8 | Where-Object { $_.Trim() -ne '' })
-    if ($linhas.Count -eq 0 -or ($linhas[0].Trim().TrimStart([char]0xFEFF)) -ne 'ip;fila;direta') {
+    $cab = if ($linhas.Count) { $linhas[0].Trim().TrimStart([char]0xFEFF) } else { '' }
+    if ($cab -ne 'ip;fila;direta' -and $cab -ne 'ip;fila;direta;modo;drivers') {
         throw "mapa invalido: cabecalho 'ip;fila;direta' ausente em $Caminho"
     }
     $mapa = @{}
@@ -18,7 +22,11 @@ function Import-PrintsrvMapa {
         if ($ip -eq '') { continue }
         $fila = if ($c.Count -gt 1) { $c[1].Trim() } else { '' }
         $direta = if ($c.Count -gt 2) { $c[2].Trim() } else { '' }
-        $mapa[$ip] = @{ Fila = $fila; Direta = $direta }
+        $modo = if ($c.Count -gt 3 -and $c[3].Trim() -ne '') { $c[3].Trim().ToLowerInvariant() } else { 'ipp' }
+        if ($modo -ne 'ipp' -and $modo -ne 'driver') { throw "mapa invalido: modo '$modo' em $ip ($Caminho)" }
+        $drivers = @()
+        if ($c.Count -gt 4) { $drivers = @($c[4].Split('|') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }) }
+        $mapa[$ip] = @{ Fila = $fila; Direta = $direta; Modo = $modo; Drivers = $drivers }
     }
     return $mapa
 }
@@ -46,9 +54,11 @@ function Get-DecisaoImpressora {
         [scriptblock]$Resolver = { param($n) Resolve-HostIPv4 $n },
         [string]$Driver = '',
         # Portas de fabricante/WSD: por que o IP nao foi confirmado (Get-EnderecoDaPorta). Vazio = sem problema.
-        [string]$MotivoEndereco = ''
+        [string]$MotivoEndereco = '',
+        # Nomes que a contingencia mandou direto para a impressora (estado.json Pendentes)
+        [string[]]$Pendentes = @()
     )
-    $d = @{ Acao = ''; Motivo = ''; Ip = ''; Fila = ''; UrlPrintsrv = ''; UrlDireta = '' }
+    $d = @{ Acao = ''; Motivo = ''; Ip = ''; Fila = ''; UrlPrintsrv = ''; UrlDireta = ''; Modo = ''; UrlDriver = ''; FrenteVerso = $false }
 
     # '<nome> (Copiar 1)' / '(Copy 1)': o Windows cria quando ja existe uma impressora com o nome. Nao mexe; aparece no inventario.
     if ($Nome -match ' \((Copiar|Copy) \d+\)$') {
@@ -62,22 +72,36 @@ function Get-DecisaoImpressora {
         return $d
     }
 
+    $nomeFrenteVerso = ($Nome -match 'Frente e Verso')
     if ($Monitor -eq 'Internet Port') {
         if ($Porta.StartsWith($PRINTSRV_BASE, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $fila = $Porta.Substring($PRINTSRV_BASE.Length).TrimEnd('/')
+            $filaPorta = $Porta.Substring($PRINTSRV_BASE.Length).TrimEnd('/')
+            $sufixo = ''
+            if ($filaPorta -match '^(.+)-(driver|frente-verso)$') { $base = $Matches[1]; $sufixo = $Matches[2] } else { $base = $filaPorta }
             foreach ($ip in $Mapa.Keys) {
-                if ($fila -ne '' -and $Mapa[$ip].Fila -ieq $fila) {
-                    $d.Acao = 'ja-no-printsrv'; $d.Ip = $ip; $d.Fila = $Mapa[$ip].Fila
-                    $d.UrlPrintsrv = $PRINTSRV_BASE + $d.Fila; $d.UrlDireta = $Mapa[$ip].Direta
-                    return $d
+                if ($base -eq '' -or $Mapa[$ip].Fila -ine $base) { continue }
+                Set-DadosDaFila -Decisao $d -Ip $ip -Entrada $Mapa[$ip]
+                if ($d.Modo -eq 'driver') {
+                    if ($sufixo -eq 'driver') { $d.Acao = 'ja-no-driver' }
+                    else { $d.Acao = 'para-driver'; $d.FrenteVerso = ($sufixo -eq 'frente-verso') }
+                } elseif ($sufixo -eq 'driver') {
+                    # mapa voltou para ipp: a impressora volta para a fila normal ou a frente e verso
+                    $d.Acao = 'para-ipp'; $d.FrenteVerso = $nomeFrenteVerso
+                    if ($d.FrenteVerso) { $d.UrlPrintsrv = $PRINTSRV_BASE + $d.Fila + '-frente-verso' }
+                } elseif ($sufixo -eq 'frente-verso') {
+                    # Fila propria (frente e verso): a troca/contingencia nao junta com a principal
+                    $d.Acao = 'ignorar'; $d.Motivo = 'frente e verso (fila propria)'; $d.FrenteVerso = $true
+                } else {
+                    $d.Acao = 'ja-no-printsrv'
                 }
+                return $d
             }
         } else {
             foreach ($ip in $Mapa.Keys) {
                 $direta = $Mapa[$ip].Direta
                 if ($direta -ne '' -and $direta -ieq $Porta) {
-                    $d.Acao = 'em-contingencia'; $d.Ip = $ip; $d.Fila = $Mapa[$ip].Fila
-                    $d.UrlPrintsrv = $PRINTSRV_BASE + $d.Fila; $d.UrlDireta = $direta
+                    Set-DadosDaFila -Decisao $d -Ip $ip -Entrada $Mapa[$ip]
+                    $d.Acao = 'em-contingencia'
                     return $d
                 }
             }
@@ -106,9 +130,40 @@ function Get-DecisaoImpressora {
         $d.Acao = 'ignorar'; $d.Motivo = 'ip fora do mapa'
         return $d
     }
-    $d.Acao = 'trocar'; $d.Fila = $Mapa[$d.Ip].Fila
-    $d.UrlPrintsrv = $PRINTSRV_BASE + $d.Fila; $d.UrlDireta = $Mapa[$d.Ip].Direta
+    Set-DadosDaFila -Decisao $d -Ip $d.Ip -Entrada $Mapa[$d.Ip]
+    $d.FrenteVerso = $nomeFrenteVerso
+    # Modo driver: a contingencia deixa a impressora numa porta TCP/IP direta, com o mesmo driver;
+    # so a lista de pendentes da contingencia diferencia isso de uma impressora ainda nao trocada.
+    if ($d.Modo -eq 'driver' -and (@($Pendentes) -contains $Nome)) { $d.Acao = 'em-contingencia' }
+    else { $d.Acao = 'trocar' }
     return $d
+}
+
+function Set-DadosDaFila {
+    # Preenche na decisao os dados da impressora do mapa.
+    param([hashtable]$Decisao, [string]$Ip, [hashtable]$Entrada)
+    $Decisao.Ip = $Ip; $Decisao.Fila = $Entrada.Fila
+    $Decisao.Modo = if ($Entrada.Modo) { $Entrada.Modo } else { 'ipp' }
+    $Decisao.UrlPrintsrv = $PRINTSRV_BASE + $Entrada.Fila; $Decisao.UrlDireta = $Entrada.Direta
+    $Decisao.UrlDriver = $PRINTSRV_BASE + $Entrada.Fila + '-driver'
+}
+
+$IPP_CLASS = 'Microsoft IPP Class Driver'
+
+function Get-DriverOriginal {
+    # Driver do fabricante para a impressora: o do backup (ou o da impressora normal, para a
+    # '<nome> - Frente e Verso'), o atual se nao for o IPP Class, ou o primeiro aceito pelo mapa
+    # que esta instalado. '' = sem driver original neste PC.
+    param([string]$Nome, [string]$DriverAtual, [object[]]$Backup = @(), [string[]]$Aceitos = @(), [string[]]$Instalados = @())
+    $nomes = @($Nome, ($Nome -replace '\s*-\s*Frente e Verso$', '')) | Select-Object -Unique
+    foreach ($n in $nomes) {
+        foreach ($b in @($Backup)) {
+            if ($b -and [string]$b.Nome -ieq $n -and [string]$b.Driver -ne $IPP_CLASS -and @($Instalados) -contains [string]$b.Driver) { return [string]$b.Driver }
+        }
+    }
+    if ($DriverAtual -and $DriverAtual -ne $IPP_CLASS -and @($Instalados) -contains $DriverAtual) { return $DriverAtual }
+    foreach ($a in @($Aceitos)) { if (@($Instalados) -contains $a) { return $a } }
+    return ''
 }
 
 function Merge-Backup {
@@ -867,4 +922,4 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada -Variable PRINTSRV_BASE, MONITORES_FABRICANTE
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal -Variable PRINTSRV_BASE, MONITORES_FABRICANTE

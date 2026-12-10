@@ -1,14 +1,14 @@
-ip;fila;direta
-192.86.221.97;almoxarifado;http://192.86.221.97:631/ipp/print
-192.86.221.20;contabilidade;
-192.86.221.32;financeiro;http://192.86.221.32:631/ipp/print
-192.86.221.210;fisico-quimico;http://192.86.221.210:631/ipp/print
-192.86.221.61;logistica;http://192.86.221.61:631/ipp/print
-192.86.221.180;manutencao;http://192.86.221.180:631/ipp/print
-192.86.221.77;pcp-compras;http://192.86.221.77:631/ipp/print
-192.86.221.98;producao;http://192.86.221.98:631/ipp/print
-192.86.221.13;rh;http://192.86.221.13:631/ipp/print
-192.86.221.8;recepcao;
-192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print
-192.86.221.130;ti-marketing;http://192.86.221.130:631/ipp/print
-192.86.221.177;validacao;http://192.86.221.177:631/ipp/print
+ip;fila;direta;modo;drivers
+192.86.221.97;almoxarifado;http://192.86.221.97:631/ipp/print;driver;Kyocera ECOSYS M2040dn KX|Kyocera ECOSYS M2040dn XPS
+192.86.221.20;contabilidade;;driver;Kyocera ECOSYS M2040dn KX|Samsung Universal Print Driver 3
+192.86.221.32;financeiro;http://192.86.221.32:631/ipp/print;driver;HP LaserJet Pro MFP 4101 4102 4103 4104 PCL-6 (V4)
+192.86.221.210;fisico-quimico;http://192.86.221.210:631/ipp/print;driver;Canon GX7000 series
+192.86.221.61;logistica;http://192.86.221.61:631/ipp/print;driver;HP LaserJet MFP E42540 PCL-6 (V4)
+192.86.221.180;manutencao;http://192.86.221.180:631/ipp/print;driver;Canon GX7000 series
+192.86.221.77;pcp-compras;http://192.86.221.77:631/ipp/print;driver;HP LaserJet Pro MFP 4101 4102 4103 4104 PCL-6 (V4)
+192.86.221.98;producao;http://192.86.221.98:631/ipp/print;driver;Brother DCP-T820DW Printer
+192.86.221.13;rh;http://192.86.221.13:631/ipp/print;driver;Canon GX7000 series
+192.86.221.8;recepcao;;driver;EPSON WF-C5790 Series|EPSON Universal Print Driver
+192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print;driver;Canon Generic Plus UFR II V240|Canon Generic Plus UFR II V300
+192.86.221.130;ti-marketing;http://192.86.221.130:631/ipp/print;driver;Canon Generic Plus UFR II V240|Canon Generic Plus UFR II V300
+192.86.221.177;validacao;http://192.86.221.177:631/ipp/print;ipp;

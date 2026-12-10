@@ -1,6 +1,8 @@
-Import-Module "$PSScriptRoot\..\PrintsrvGpo.psm1" -Force
+﻿Import-Module "$PSScriptRoot\..\PrintsrvGpo.psm1" -Force
 
 $mapaReal = Import-PrintsrvMapa -Caminho "$PSScriptRoot\..\mapa.csv"
+# Os testes antigos descrevem o modo IPP: com o mapa real em modo driver, eles continuam valendo no modo ipp.
+$mapaModoReal = @{}; foreach ($k in $mapaReal.Keys) { $mapaModoReal[$k] = $mapaReal[$k].Modo; $mapaReal[$k].Modo = 'ipp' }
 $resolver = { param($n) if ($n -eq 'c00000F31EB7') { '192.86.221.130' } else { $null } }
 
 function Decidir($monitor, $hostPorta, $porta) {
@@ -123,8 +125,8 @@ Describe 'Import-PrintsrvMapa' {
         [System.IO.File]::WriteAllText($f, "1.2.3.4;abc;http://x/y`r`n")
         { Import-PrintsrvMapa -Caminho $f } | Should Throw
     }
-    It 'le o mapa real com 12 impressoras' {
-        $mapaReal.Count | Should Be 12
+    It 'le o mapa real com 13 impressoras' {
+        $mapaReal.Count | Should Be 13
         $mapaReal['192.86.221.20'].Direta | Should Be ''
     }
 }
@@ -1104,5 +1106,127 @@ Describe 'Copia com nome de fila ao lado da impressora de sempre' {
     It 'copia sozinha na porta nao e duplicada' {
         Mock -ModuleName PrintsrvGpo Get-Printer { @([pscustomobject]@{ Name = 'rh'; PortName = 'WSD-2' }) }
         @(Get-OrfasDuplicadas).Count | Should Be 0
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------
+# Modo driver (driver original no PC, porta de internet na fila <fila>-driver do PRINTSRV)
+# ---------------------------------------------------------------------------------------------
+function New-MapaDriver {
+    $f = Join-Path $TestDrive 'mapa-driver.csv'
+    [System.IO.File]::WriteAllText($f, ("ip;fila;direta;modo;drivers`n" +
+        "192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print;driver;Canon Generic Plus UFR II V240|Canon Generic Plus UFR II V300`n" +
+        "192.86.221.177;validacao;http://192.86.221.177:631/ipp/print;ipp;`n"))
+    return (Import-PrintsrvMapa -Caminho $f)
+}
+$BASE = 'http://192.86.221.216:631/printers/'
+
+Describe 'Import-PrintsrvMapa (modo e drivers)' {
+    It 'le modo e lista de drivers aceitos' {
+        $m = New-MapaDriver
+        $m['192.86.221.99'].Modo | Should Be 'driver'
+        @($m['192.86.221.99'].Drivers).Count | Should Be 2
+        $m['192.86.221.99'].Drivers[1] | Should Be 'Canon Generic Plus UFR II V300'
+        $m['192.86.221.177'].Modo | Should Be 'ipp'
+        @($m['192.86.221.177'].Drivers).Count | Should Be 0
+    }
+    It 'cabecalho antigo vira modo ipp sem drivers' {
+        $f = Join-Path $TestDrive 'antigo.csv'
+        [System.IO.File]::WriteAllText($f, "ip;fila;direta`n192.86.221.13;rh;http://192.86.221.13:631/ipp/print`n")
+        $m = Import-PrintsrvMapa -Caminho $f
+        $m['192.86.221.13'].Modo | Should Be 'ipp'
+        @($m['192.86.221.13'].Drivers).Count | Should Be 0
+    }
+    It 'modo desconhecido e erro' {
+        $f = Join-Path $TestDrive 'ruim.csv'
+        [System.IO.File]::WriteAllText($f, "ip;fila;direta;modo;drivers`n192.86.221.13;rh;;driverx;`n")
+        { Import-PrintsrvMapa -Caminho $f } | Should Throw
+    }
+    It 'mapa real: Validacao fica ipp e as outras 12 em modo driver com drivers' {
+        $mapaModoReal['192.86.221.177'] | Should Be 'ipp'
+        @($mapaModoReal.Values | Where-Object { $_ -eq 'driver' }).Count | Should Be 12
+        foreach ($k in $mapaReal.Keys) { if ($k -ne '192.86.221.177') { @($mapaReal[$k].Drivers).Count | Should BeGreaterThan 0 } }
+    }
+}
+
+Describe 'Get-DecisaoImpressora (modo driver)' {
+    $m = New-MapaDriver
+    function DecidirD($porta, $monitor = 'Internet Port', $hostPorta = '', $nome = 'Qualidade', $pendentes = @()) {
+        Get-DecisaoImpressora -Nome $nome -Porta $porta -Monitor $monitor -HostPorta $hostPorta -Mapa $m -Pendentes $pendentes
+    }
+    It 'fila normal no PRINTSRV pelo IPP passa para o driver' {
+        $d = DecidirD ($BASE + 'qualidade')
+        $d.Acao | Should Be 'para-driver'
+        $d.Modo | Should Be 'driver'
+        $d.UrlDriver | Should Be ($BASE + 'qualidade-driver')
+        $d.FrenteVerso | Should Be $false
+        $d.Ip | Should Be '192.86.221.99'
+    }
+    It 'fila frente e verso passa para o driver marcada como frente e verso' {
+        $d = DecidirD ($BASE + 'qualidade-frente-verso') -nome 'Qualidade - Frente e Verso'
+        $d.Acao | Should Be 'para-driver'
+        $d.FrenteVerso | Should Be $true
+        $d.UrlDriver | Should Be ($BASE + 'qualidade-driver')
+    }
+    It 'ja na fila -driver fica' {
+        (DecidirD ($BASE + 'qualidade-driver')).Acao | Should Be 'ja-no-driver'
+    }
+    It 'TCP/IP no IP do mapa: trocar em modo driver' {
+        $d = DecidirD '192.86.221.99' 'Standard TCP/IP Port' '192.86.221.99'
+        $d.Acao | Should Be 'trocar'
+        $d.Modo | Should Be 'driver'
+    }
+    It 'TCP/IP de impressora que a contingencia mandou direto: em-contingencia' {
+        $d = DecidirD '192.86.221.99_9100' 'Standard TCP/IP Port' '192.86.221.99' -pendentes @('Qualidade')
+        $d.Acao | Should Be 'em-contingencia'
+        $d.UrlDriver | Should Be ($BASE + 'qualidade-driver')
+    }
+    It 'modo ipp: fila normal continua ja-no-printsrv' {
+        $d = Get-DecisaoImpressora -Nome 'V' -Porta ($BASE + 'validacao') -Monitor 'Internet Port' -Mapa $m
+        $d.Acao | Should Be 'ja-no-printsrv'
+        $d.Modo | Should Be 'ipp'
+    }
+    It 'modo ipp: fila frente e verso nao e jogada na fila principal' {
+        $d = Get-DecisaoImpressora -Nome 'V - Frente e Verso' -Porta ($BASE + 'validacao-frente-verso') -Monitor 'Internet Port' -Mapa $m
+        $d.Acao | Should Be 'ignorar'
+        $d.Motivo | Should Be 'frente e verso (fila propria)'
+    }
+    It 'modo ipp com impressora na fila -driver: volta para o ipp (desfazer pelo mapa)' {
+        $d = Get-DecisaoImpressora -Nome 'V' -Porta ($BASE + 'validacao-driver') -Monitor 'Internet Port' -Mapa $m
+        $d.Acao | Should Be 'para-ipp'
+        $d.UrlPrintsrv | Should Be ($BASE + 'validacao')
+    }
+    It 'modo ipp, frente e verso na fila -driver: volta para a fila frente e verso' {
+        $d = Get-DecisaoImpressora -Nome 'V - Frente e Verso' -Porta ($BASE + 'validacao-driver') -Monitor 'Internet Port' -Mapa $m
+        $d.Acao | Should Be 'para-ipp'
+        $d.FrenteVerso | Should Be $true
+        $d.UrlPrintsrv | Should Be ($BASE + 'validacao-frente-verso')
+    }
+    It 'fax continua ignorado no modo driver' {
+        (Get-DecisaoImpressora -Nome 'Canon FAX' -Porta ($BASE + 'qualidade') -Monitor 'Internet Port' -Mapa $m).Acao | Should Be 'ignorar'
+    }
+}
+
+Describe 'Get-DriverOriginal' {
+    $aceitos = @('Canon Generic Plus UFR II V240', 'Canon Generic Plus UFR II V300')
+    $inst = @('Microsoft IPP Class Driver', 'Canon Generic Plus UFR II V300', 'Kyocera X')
+    It 'usa o driver do backup quando esta instalado' {
+        $bk = @([pscustomobject]@{ Nome = 'Qualidade'; Driver = 'Kyocera X' })
+        Get-DriverOriginal -Nome 'Qualidade' -DriverAtual 'Microsoft IPP Class Driver' -Backup $bk -Aceitos $aceitos -Instalados $inst | Should Be 'Kyocera X'
+    }
+    It 'backup com driver que nao esta instalado: primeiro aceito instalado' {
+        $bk = @([pscustomobject]@{ Nome = 'Qualidade'; Driver = 'Canon Generic Plus UFR II V240' })
+        Get-DriverOriginal -Nome 'Qualidade' -DriverAtual 'Microsoft IPP Class Driver' -Backup $bk -Aceitos $aceitos -Instalados $inst | Should Be 'Canon Generic Plus UFR II V300'
+    }
+    It 'driver atual que nao e o IPP Class (TCP/IP original) fica' {
+        Get-DriverOriginal -Nome 'Q' -DriverAtual 'Kyocera X' -Backup @() -Aceitos $aceitos -Instalados $inst | Should Be 'Kyocera X'
+    }
+    It 'frente e verso usa o backup da impressora normal' {
+        $bk = @([pscustomobject]@{ Nome = 'Qualidade'; Driver = 'Kyocera X' })
+        Get-DriverOriginal -Nome 'Qualidade - Frente e Verso' -DriverAtual 'Microsoft IPP Class Driver' -Backup $bk -Aceitos @() -Instalados $inst | Should Be 'Kyocera X'
+    }
+    It 'sem nada: vazio' {
+        Get-DriverOriginal -Nome 'Q' -DriverAtual 'Microsoft IPP Class Driver' -Backup @() -Aceitos @('Outro') -Instalados $inst | Should Be ''
     }
 }
