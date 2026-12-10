@@ -67,7 +67,9 @@ function Test-PastaConfiavel {
 $tem = $false
 try {
     $mutex = New-Object System.Threading.Mutex($false, 'Global\PrintsrvGpo')
-    try { $tem = $mutex.WaitOne(2000) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
+    # A GPO dispara Inventario e Trocar juntos: a troca espera o inventario (segundos) em vez de perder a hora.
+    $esperaMs = if ($Modo -eq 'Inventario') { 2000 } else { 600000 }
+    try { $tem = $mutex.WaitOne($esperaMs) } catch [System.Threading.AbandonedMutexException] { $tem = $true }
 } catch {
     # ex.: administrador rodando enquanto o SYSTEM segura o mutex (UnauthorizedAccess)
     if (Test-PastaConfiavel $Pasta) { $script:LogPronto = $true; Write-Log "mutex Global\PrintsrvGpo inacessivel ($_); outra execucao em andamento" }
