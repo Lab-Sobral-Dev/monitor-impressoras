@@ -57,6 +57,14 @@
     .imc-barra button:disabled{opacity:.45;cursor:default}
     .imc-corpo{flex:1;min-height:0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:auto}
     .imc-corpo iframe{width:100%;height:100%;border:0;background:#fff}
+    /* Auditoria: Impressoes por setor (um quadro por setor, mesma escala) */
+    .set-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+    .set-q{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px}
+    .set-q h3{margin:0;font-size:14px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;color:var(--tx)}
+    .set-q h3 span{font-size:20px;font-weight:800}
+    .set-q .set-sub{font-size:12px;color:var(--mt);margin:2px 0 8px}
+    .set-q .set-cv{height:110px;position:relative}
+    .set-aviso{font-size:12px;color:var(--mt);margin:0 0 14px;line-height:1.5}
     .imc-corpo img{max-width:100%;max-height:100%;object-fit:contain}
     @media (max-width:900px){.imc{grid-template-columns:1fr;height:auto}.imc-col{border-right:0;border-bottom:1px solid var(--bd);max-height:40vh}.imc-direita{overflow:visible}.imc-lista{flex:none;max-height:40vh}.imc-visor{min-height:60vh}}
     .sel-wrap{display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap}
@@ -238,9 +246,10 @@
 
     <!-- Auditoria de Impressao -->
     <div class="rel-panel" id="panel-auditoria">
-      <div class="aud-modo" id="audModo" role="group" aria-label="Visualiza&ccedil;&atilde;o da auditoria" hidden>
+      <div class="aud-modo" id="audModo" role="group" aria-label="Visualiza&ccedil;&atilde;o da auditoria">
         <button type="button" data-modo="conteudo" aria-pressed="false">Conte&uacute;do das impress&otilde;es</button>
         <button type="button" data-modo="registros" aria-pressed="true">Registros</button>
+        <button type="button" data-modo="setor" aria-pressed="false">Impress&otilde;es por setor</button>
       </div>
       <div id="aud-registros">
       <div class="sel-wrap">
@@ -257,6 +266,20 @@
         <button class="per-btn" onclick="carregarAuditoria()">Filtrar</button>
       </div>
       <div id="auditoria-content"><div class="empty-state">Carregando auditoria de impress&atilde;o...</div></div>
+      </div>
+
+      <!-- Impressoes por setor: paginas por dia, um quadro por setor -->
+      <div id="aud-setor" hidden>
+        <div class="sel-wrap">
+          <div class="rel-per" id="setPeriodo">
+            <button class="per-btn act" data-d="7">7 dias</button>
+            <button class="per-btn" data-d="30">30 dias</button>
+            <button class="per-btn" data-d="90">90 dias</button>
+          </div>
+          <button class="per-btn" id="setAtualizar">Atualizar</button>
+        </div>
+        <p class="set-aviso">P&aacute;ginas impressas por dia em cada setor (a impressora normal e a Frente e Verso somam juntas). Todos os quadros usam a <b>mesma escala</b>, ent&atilde;o d&aacute; para comparar a altura das barras entre setores. Conta s&oacute; o que passa pelo PRINTSRV.</p>
+        <div id="setConteudo"><div class="empty-state">Carregando...</div></div>
       </div>
 
       <!-- Conteudo das impressoes capturadas pelo PRINTSRV (somente quem tem a marca "ver o conteudo") -->
@@ -647,7 +670,7 @@
 
   function setPeriodoAuditoria(dias, btn) {
     periodoAuditoria = dias;
-    document.querySelectorAll('#panel-auditoria .per-btn').forEach(b => b.classList.remove('act'));
+    document.querySelectorAll('#aud-registros .per-btn').forEach(b => b.classList.remove('act'));
     btn.classList.add('act');
     carregarAuditoria();
   }
@@ -1341,12 +1364,14 @@
 
   function abrirAuditoria() {
     const seletor = document.getElementById('audModo');
-    seletor.hidden = !podeVerImpressoes();
-    if (!podeVerImpressoes()) modoAuditoria = 'registros';
+    seletor.querySelector('[data-modo="conteudo"]').hidden = !podeVerImpressoes();
+    if (!podeVerImpressoes() && modoAuditoria === 'conteudo') modoAuditoria = 'registros';
     seletor.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === modoAuditoria));
     document.getElementById('aud-registros').hidden = modoAuditoria !== 'registros';
     document.getElementById('aud-conteudo').hidden = modoAuditoria !== 'conteudo';
+    document.getElementById('aud-setor').hidden = modoAuditoria !== 'setor';
     if (modoAuditoria === 'conteudo') ConteudoImpressoes.abrir();
+    else if (modoAuditoria === 'setor') ImpressoesPorSetor.abrir();
     else if (!registrosAuditoriaCarregados) { registrosAuditoriaCarregados = true; carregarAuditoria(); }
   }
 
@@ -1355,6 +1380,75 @@
     modoAuditoria = b.dataset.modo;
     abrirAuditoria();
   });
+
+  // ── Auditoria: Impressões por setor (um mini gráfico de barras por setor, mesma escala) ──
+  const ImpressoesPorSetor = (() => {
+    const CORES = {
+      'Qualidade':'#FB6602','Produção':'#0097D7','Físico-Químico':'#208A55','Almoxarifado':'#D6227A',
+      'Logística':'#7B4FD6','PCP/Compras':'#BF7400','Financeiro':'#2B2F36','Manutenção':'#00A3A3',
+      'RH':'#D5372A','Contabilidade':'#6B8E23','TI/Marketing':'#8C564B','Recepção':'#E377C2',
+      'Validação':'#5B7FA6','Outros':'#9AA3B2'
+    };
+    let dias = 7, graficos = [], carregado = false;
+    const fmt = n => Number(n || 0).toLocaleString('pt-BR');
+    const rotulo = d => { const [a, m, dd] = d.split('-'); return dd + '/' + m; };
+    const fimDeSemana = d => { const s = new Date(d + 'T12:00:00Z').getUTCDay(); return s === 0 || s === 6; };
+
+    async function carregar() {
+      const div = document.getElementById('setConteudo');
+      graficos.forEach(g => g.destroy()); graficos = [];
+      div.innerHTML = '<div class="empty-state">Carregando impress&otilde;es por setor...</div>';
+      try {
+        const json = await fetchJSON('/api/relatorios/impressoes-setor?dias=' + dias);
+        desenhar(div, json);
+      } catch (e) {
+        console.error(e);
+        div.innerHTML = '<div class="empty-state">Erro ao carregar impress&otilde;es por setor.</div>';
+      }
+    }
+
+    function desenhar(div, json) {
+      const setores = json.setores || [], lista = json.dias || [];
+      if (!setores.some(s => s.total > 0)) {
+        div.innerHTML = '<div class="empty-state">Nenhuma impress&atilde;o registrada no per&iacute;odo.</div>';
+        return;
+      }
+      // Topo da escala arredondado (10, 20, 50, 100, 200...) e igual em todos os quadros
+      const maior = Math.max(1, ...setores.flatMap(s => s.valores));
+      const pot = Math.pow(10, Math.floor(Math.log10(maior)));
+      const max = [1, 2, 5, 10].map(m => m * pot).find(v => v >= maior);
+      div.innerHTML = '<div class="set-grade">' + setores.map((s, i) =>
+        '<div class="set-q"><h3>' + escHTML(s.setor) + '<span>' + fmt(s.total) + '</span></h3>' +
+        '<div class="set-sub">p&aacute;ginas em ' + dias + ' dias &middot; m&eacute;dia ' + fmt(s.media_dia_util) + ' por dia &uacute;til</div>' +
+        '<div class="set-cv"><canvas id="setCv' + i + '" role="img" aria-label="' + escHTML(s.setor) + ': ' + fmt(s.total) + ' p&aacute;ginas"></canvas></div></div>'
+      ).join('') + '</div>';
+      const grade = getComputedStyle(document.documentElement).getPropertyValue('--bd').trim() || '#E2E4E8';
+      setores.forEach((s, i) => {
+        const cor = CORES[s.setor] || CORES.Outros;
+        graficos.push(new Chart(document.getElementById('setCv' + i), {
+          type: 'bar',
+          data: { labels: lista.map(rotulo), datasets: [{ data: s.valores, backgroundColor: cor, borderRadius: 2, maxBarThickness: 22 }] },
+          options: {
+            maintainAspectRatio: false, animation: false,
+            plugins: { legend: { display: false }, tooltip: { callbacks: {
+              title: t => { const d = lista[t[0].dataIndex]; return rotulo(d) + (fimDeSemana(d) ? ' (fim de semana)' : ''); },
+              label: c => fmt(c.raw) + ' páginas' } } },
+            scales: { x: { display: false }, y: { max, beginAtZero: true, ticks: { maxTicksLimit: 3, font: { size: 10 } }, grid: { color: grade } } }
+          }
+        }));
+      });
+    }
+
+    document.getElementById('setPeriodo').addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-d]'); if (!b) return;
+      document.querySelectorAll('#setPeriodo .per-btn').forEach(x => x.classList.toggle('act', x === b));
+      dias = Number(b.dataset.d);
+      carregar();
+    });
+    document.getElementById('setAtualizar').addEventListener('click', carregar);
+
+    return { abrir() { if (!carregado) { carregado = true; carregar(); } } };
+  })();
 
   const ConteudoImpressoes = (() => {
     const $ = id => document.getElementById(id);

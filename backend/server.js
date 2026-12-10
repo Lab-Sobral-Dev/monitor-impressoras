@@ -8,6 +8,7 @@ const rateLimit    = require('express-rate-limit');
 const crypto       = require('crypto');
 const fs           = require('fs');
 const path         = require('path');
+const { montarImpressoesPorSetor } = require('./lib/impressoes-setor');
 const { coletarConteudos, registrarAlcance, limparConteudosAntigos } = require('./lib/impressoes-conteudo');
 
 const {
@@ -1668,6 +1669,21 @@ app.get('/api/relatorios/auditoria', exigirPermissao('relatorios'), (req, res, n
             res.json({ total: rows.length, registros: rows });
         }
     );
+});
+
+// Páginas por setor e por dia (Auditoria → Impressões por setor)
+app.get('/api/relatorios/impressoes-setor', exigirPermissao('relatorios'), async (req, res, next) => {
+    try {
+        const permitidos = new Set([7, 30, 90]);
+        const dias = permitidos.has(Number(req.query.dias)) ? Number(req.query.dias) : 7;
+        // Um dia a mais de folga: o corte por dia local (UTC-3) é feito em montarImpressoesPorSetor
+        const registros = await consultarTodos(
+            `SELECT impressora, paginas, copias, registrado_em FROM impressoes
+             WHERE registrado_em >= datetime('now', ?)`, [`-${dias + 1} days`]);
+        res.json(montarImpressoesPorSetor(registros, dias));
+    } catch (e) {
+        next(e);
+    }
 });
 
 app.get('/api/relatorios/estoque', exigirPermissao('relatorios'), async (req, res, next) => {
