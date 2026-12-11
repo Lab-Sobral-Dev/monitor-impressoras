@@ -1,24 +1,56 @@
 @import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap');
 
-/* ── Variáveis globais ──────────────────────────────────────────────────────── */
+/* ── Variáveis globais ──────────────────────────────────────────────────────────
+   Única fonte das cores do Tinta Branca: as páginas usam só estas variáveis.
+   Branco e laranja; CMYK só nas barras de nível; verde só para online;
+   vermelho só para crítico/offline. */
 :root {
-  --bg:     #F2F3F5;
-  --card:   #ffffff;
-  --bd:     #E2E4E8;
-  --red:    #FB6602;
-  --blue:   #FB6602;
-  --tx:     #1F2633;
-  --mt:     #687082;
-  --ok:     #208A55;
-  --no:     #D5372A;
-  --warn:   #BF7400;
-  --cy:     #0097D7;
-  --mg:     #D6227A;
-  --yw:     #EDB900;
-  --bk:     #2B2F36;
-  --accent: #FB6602;
-  --accent-esc: #D95500;
-  --accent-claro: #FFF4EC;
+  /* Laranja: --accent nos destaques (faixa do topo, barras, borda do selecionado);
+     --accent-esc em texto e botões, com contraste ≥ 4,5:1 sobre branco */
+  --accent:       #FB6602;
+  --accent-esc:   #C2410C;
+  --accent-claro: #FFF1E6;
+  --accent-sombra: rgba(251,102,2,.18);
+  --bt-pri:       #C2410C;  /* fundo dos botões principais (texto branco, 5,2:1) */
+  --bt-pri-hover: #A8380A;
+  --topo:         var(--accent);
+
+  /* Fundo branco e cinzas quentes; texto grafite */
+  --bg:     #F7F5F2;
+  --card:   #FFFFFF;
+  --bd:     #E8E3DD;
+  --trilho: #EFEBE6;
+  --tx:     #26292E;
+  --mt:     #6A645D;
+  --neutro: #8F8880;
+
+  /* Situação */
+  --ok:         #1E7F4E;
+  --ok-claro:   #E7F4EC;
+  --no:         #C9302C;
+  --no-claro:   #FCEBEA;
+  --warn:       #A85A00;
+  --warn-claro: #FFF4E0;
+  --info:       #3E6FD8;  /* notificação informativa do Zabbix */
+
+  /* CMYK: somente barras de nível */
+  --cy: #0097D7;
+  --mg: #D6227A;
+  --yw: #EDB900;
+  --bk: #2B2F36;
+
+  /* Forma */
+  --raio:    12px;
+  --raio-p:  8px;
+  --sombra:  0 1px 3px rgba(60,40,20,.08), 0 1px 2px rgba(60,40,20,.04);
+  --sombra-alta: 0 12px 40px rgba(60,40,20,.16);
+  --veu:     rgba(30,25,20,.4);
+  --foco:    0 0 0 3px var(--accent-sombra);
+  --sobre-accent: #FFFFFF;  /* texto e ícones sobre o laranja */
+
+  /* Nomes antigos, mantidos para as telas que ainda os usam */
+  --red:  var(--accent);
+  --blue: var(--accent);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -35,11 +67,11 @@ body {
 /* ── Scrollbar ──────────────────────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
-::-webkit-scrollbar-thumb { background: #d0d0d0; border-radius: 10px; }
+::-webkit-scrollbar-thumb { background: var(--bd); border-radius: 10px; }
 
 /* ── Topbar ─────────────────────────────────────────────────────────────────── */
 .topbar {
-  background: #FB6602;
+  background: var(--topo);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -50,7 +82,7 @@ body {
   z-index: 100;
   flex-shrink: 0;
 }
-.logo { color: #fff; font-weight: 900; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+.logo { color: var(--sobre-accent); font-weight: 900; font-size: 15px; display: flex; align-items: center; gap: 10px; }
 .logo-dot { width: 8px; height: 8px; background: rgba(255,255,255,0.6); border-radius: 50%; }
 .sub  { color: rgba(255,255,255,0.7); font-size: 10px; letter-spacing: 2px; text-transform: uppercase; margin-top: 2px; }
 .tright { display: flex; align-items: center; gap: 14px; }
@@ -58,34 +90,34 @@ body {
 
 /* ── Botões de navegação ────────────────────────────────────────────────────── */
 .btn { border: none; padding: 7px 16px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; transition: filter 0.2s; }
-.btn.pr { background: rgba(255,255,255,0.2); color: #fff; }
+.btn.pr { background: rgba(255,255,255,0.2); color: var(--sobre-accent); }
 .btn.sc { background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.85); }
 .btn:hover { filter: brightness(1.15); }
 
 /* ── Barras de suprimento ───────────────────────────────────────────────────── */
-.bar  { background: #e8e8e8; border-radius: 5px; overflow: hidden; }
+.bar  { background: var(--trilho); border-radius: 5px; overflow: hidden; }
 .fill { height: 100%; border-radius: 5px; transition: width 1.2s cubic-bezier(.1,0,.2,1); }
-.fill.cyan    { background: linear-gradient(90deg, #0891b2, var(--cy)); }
-.fill.magenta { background: linear-gradient(90deg, #a21caf, var(--mg)); }
-.fill.yellow  { background: linear-gradient(90deg, #a16207, var(--yw)); }
-.fill.black   { background: linear-gradient(90deg, #334155, var(--bk)); }
-.fill.def     { background: linear-gradient(90deg, #d45600, #FB6602); }
+.fill.cyan    { background: var(--cy); }
+.fill.magenta { background: var(--mg); }
+.fill.yellow  { background: var(--yw); }
+.fill.black   { background: var(--bk); }
+.fill.def     { background: var(--accent); }
 
 /* ── Badge de status ────────────────────────────────────────────────────────── */
 .sbadge { padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: 700; flex-shrink: 0; }
-.sbadge.on  { background: #ecfdf5; color: #059669; }
-.sbadge.off { background: #fef2f2; color: #dc2626; animation: blink 2s 6 forwards; }
-.sbadge.usb { background: #f1f5f9; color: #475569; }
-.sbadge.warn { background: #fffbeb; color: #b45309; }
+.sbadge.on  { background: var(--ok-claro); color: var(--ok); }
+.sbadge.off { background: var(--no-claro); color: var(--no); animation: blink 2s 6 forwards; }
+.sbadge.usb { background: var(--trilho); color: var(--mt); }
+.sbadge.warn { background: var(--warn-claro); color: var(--warn); }
 .iprev { font-size: 10px; font-weight: 500; color: var(--mt); }
 .linha-estoque { margin-top: 10px; font-size: 11px; color: var(--mt); }
 .linha-estoque .est-zero { color: var(--no); font-weight: 700; }
-.aviso-leitura { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 11px; line-height: 1.45; }
+.aviso-leitura { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--warn-claro); border: 1px solid var(--bd); color: var(--warn); font-size: 11px; line-height: 1.45; }
 
 /* ── Loader overlay ─────────────────────────────────────────────────────────── */
-.loader { position: fixed; inset: 0; background: rgba(244,244,244,.8); display: flex; align-items: center; justify-content: center; z-index: 200; opacity: 0; pointer-events: none; transition: opacity .3s; }
+.loader { position: fixed; inset: 0; background: var(--veu); display: flex; align-items: center; justify-content: center; z-index: 200; opacity: 0; pointer-events: none; transition: opacity .3s; }
 .loader.show { opacity: 1; pointer-events: all; }
-.spinner { width: 36px; height: 36px; border: 3px solid #e5e5e5; border-top-color: #FB6602; border-radius: 50%; animation: spin .8s linear infinite; }
+.spinner { width: 36px; height: 36px; border: 3px solid var(--bd); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 
 /* ── Animações ──────────────────────────────────────────────────────────────── */
 @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.4} }
@@ -116,19 +148,21 @@ body {
 
 /* ── Tema escuro ────────────────────────────────────────────────────────────── */
 [data-theme="dark"] {
+  --topo:         #B54600;
+  --accent-esc:   #FF8A3D;
   --accent-claro: rgba(251,102,2,.14);
-  --bg:   #0f172a;
-  --card: #1e293b;
-  --bd:   #334155;
-  --tx:   #e2e8f0;
-  --mt:   #94a3b8;
+  --bg:     #17191C;
+  --card:   #212428;
+  --bd:     #33373D;
+  --trilho: #2C3035;
+  --tx:     #ECEAE7;
+  --mt:     #A9A39C;
+  --ok:         #3FBF7F;
+  --ok-claro:   rgba(63,191,127,.15);
+  --no:         #F2665F;
+  --no-claro:   rgba(242,102,95,.15);
+  --warn:       #F0A640;
+  --warn-claro: rgba(240,166,64,.14);
 }
 
-[data-theme="dark"] ::-webkit-scrollbar-track { background: #0f172a; }
-[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #334155; }
 
-[data-theme="dark"] .sbadge.on  { background: rgba(16,185,129,.15); color: #34d399; }
-[data-theme="dark"] .sbadge.off { background: rgba(239,68,68,.15);  color: #f87171; }
-[data-theme="dark"] .sbadge.usb { background: rgba(100,116,139,.18); color: #cbd5e1; }
-[data-theme="dark"] .sbadge.warn { background: rgba(245,158,11,.15); color: #fbbf24; }
-[data-theme="dark"] .aviso-leitura { background: rgba(245,158,11,.12); border-color: rgba(245,158,11,.3); color: #fcd34d; }
