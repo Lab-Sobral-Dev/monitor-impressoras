@@ -87,7 +87,9 @@ code { background: var(--trilho); padding: 2px 6px; border-radius: 4px; font-fam
 
 @media (max-width: 768px) {
   .topo { padding: 0 12px; gap: 12px; }
-  .topo-dir { display: none; }
+  .topo-dir { gap: 6px; }
+  .topo-usuario, #themeBtn { display: none; }
+  .topo-dir button { min-height: 44px; padding: 0 14px; }
   .main-content { padding: 14px; }
   .main-topbar { padding: 16px 14px 0; gap: 8px; }
   .main-title { font-size: 19px; }

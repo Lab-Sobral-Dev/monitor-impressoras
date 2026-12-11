@@ -237,8 +237,10 @@ function montarTopo() {
   topo.className = 'topo';
   topo.innerHTML = `<a class="topo-marca" href="${firstAllowedPage()}">Tinta Branca</a>
     <nav class="topo-nav" aria-label="Principal">${itens}</nav>
-    <div class="topo-dir"><span id="userLabel"></span><button id="themeBtn" type="button" onclick="toggleTheme()"></button></div>`;
+    <div class="topo-dir"><span id="userLabel" class="topo-usuario"></span><button id="themeBtn" type="button"></button><button id="sairBtn" type="button">Sair</button></div>`;
   document.body.prepend(topo);
+  topo.querySelector('#themeBtn').addEventListener('click', toggleTheme);
+  topo.querySelector('#sairBtn').addEventListener('click', logout);
   document.querySelectorAll('.sidebar').forEach(el => el.remove());
   initUserLabel();
   updateThemeBtn(document.documentElement.getAttribute('data-theme') || 'light');
