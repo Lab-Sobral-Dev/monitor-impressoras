@@ -12,48 +12,65 @@
 <script src="admin-auth.js"></script>
 <script>requirePermission('dashboard'); initTheme();</script>
 
-<div class="vista">
-  <aside class="col">
-    <div class="col-topo">
-      <div class="resumo" id="resumo" aria-live="polite"></div>
-      <input id="busca" type="search" placeholder="Buscar setor, modelo, IP ou série" aria-label="Buscar impressora">
-      <div class="seg" role="group" aria-label="Agrupar a lista">
-        <button type="button" data-g="setor" aria-pressed="true">Por setor</button>
-        <button type="button" data-g="situacao" aria-pressed="false">Por situação</button>
-      </div>
+<div class="pg-imp">
+  <div class="barra">
+    <input id="busca" type="search" placeholder="Buscar impressora, IP ou setor" aria-label="Buscar impressora, IP ou setor" autocomplete="off">
+    <div class="filtros" id="filtros" role="group" aria-label="Filtrar impressoras">
+      <button type="button" data-f="todas" aria-pressed="true">Todas<span class="qt" data-qt="todas"></span></button>
+      <button type="button" data-f="online" aria-pressed="false">Online<span class="qt" data-qt="online"></span></button>
+      <button type="button" data-f="offline" aria-pressed="false">Offline<span class="qt" data-qt="offline"></span></button>
+      <button type="button" data-f="baixa" aria-pressed="false">Tinta baixa<span class="qt" data-qt="baixa"></span></button>
     </div>
-    <div class="itens" id="itens" role="listbox" aria-label="Impressoras"><p class="vazio">Carregando…</p></div>
-  </aside>
-  <section class="det" id="det" aria-live="polite"></section>
+  </div>
+  <div id="faixaErro" class="faixa-erro" hidden></div>
+  <div class="indicadores" id="indicadores" role="group" aria-label="Resumo das impressoras"></div>
+  <div class="vista">
+    <aside class="col">
+      <div class="itens" id="itens" role="listbox" aria-label="Impressoras"><p class="vazio">Carregando…</p></div>
+    </aside>
+    <section class="det" id="det" aria-live="polite" aria-label="Detalhes da impressora"></section>
+  </div>
 </div>
 
 <script>
   setActiveNav();
 
   const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
-  let dados = [], notifs = [], selecionada = Number(location.hash.slice(1)) || null, grupo = 'setor', timer = null;
+  const $ = id => document.getElementById(id);
+  const ATUALIZAR_MS = 30000, CACHE_EXTRA_MS = 5 * 60000;
+  let dados = [], notifs = [], selecionada = Number(location.hash.slice(1)) || null, filtro = 'todas', timer = null, erroCarga = false;
+  const historicos = new Map(), contadores = new Map(); // id → { em, valor?, erro?, carregando? }
 
-  // Situação para a tela: erro (fora da rede), aviso (algo pede atenção), usb, ok
-  const ROTULO = { erro: 'Fora da rede', aviso: 'Atenção', usb: 'USB', ok: 'Normal' };
-  const PESO = { erro: 0, aviso: 1, ok: 2, usb: 3 };
+  // ── Situação e urgência ──────────────────────────────────────────────────────
+  const ROTULO_SITUACAO = { online: 'Online', sem_leitura: 'Sem leitura', offline: 'Offline', usb: 'USB' };
+  const nivelValido = s => Number.isFinite(s?.percentual);
+  const pct = v => Math.max(0, Math.min(100, Number(v) || 0));
+  const setor = p => p.localizacao || 'Sem setor';
+  const nomeImp = p => p.modelo || p.nome || 'Impressora';
+  const menorNivel = p => (p.suprimentos || []).filter(nivelValido).reduce((m, s) => Math.min(m, s.percentual), 101);
+  const tintaBaixa = p => p.online && !p.leitura_suspeita && menorNivel(p) <= NIVEL_BAIXO;
 
+  // [gravidade, título, explicação]; gravidade 'erro' = crítico, 'aviso' = atenção
   function motivos(p) {
     const m = [];
-    if (estaOffline(p)) m.push(['Sem sinal', 'Não responde na rede: desligada, sem cabo ou mudou de IP.']);
-    if (semLeituraSNMP(p)) m.push(['Sem leitura SNMP', 'Ligada na rede, mas não responde ao SNMP. Verifique se o SNMP está ativo ou se o IP é de outro aparelho.']);
-    if (p.aparelho_divergente) m.push(['Aparelho diferente do cadastrado', `No IP está ${p.modelo_detectado || 'outro aparelho'} (série ${p.serie_detectada}); o cadastro tem a série ${p.numero_serie}. Atualize o cadastro.`]);
-    if (tintaCritica(p)) m.push(['Tinta crítica', coresCriticas(p).map(s => `${s.nome} ${s.percentual}%`).join(', ')]);
+    if (estaOffline(p)) m.push(['erro', 'Sem sinal', 'Não responde na rede: desligada, sem cabo ou mudou de IP.']);
+    if (semLeituraSNMP(p)) m.push(['aviso', 'Sem leitura SNMP', 'Ligada na rede, mas não responde ao SNMP. Verifique se o SNMP está ativo ou se o IP é de outro aparelho.']);
+    if (p.aparelho_divergente) m.push(['aviso', 'Aparelho diferente do cadastrado', `No IP está ${p.modelo_detectado || 'outro aparelho'} (série ${p.serie_detectada}); o cadastro tem a série ${p.numero_serie}. Atualize o cadastro.`]);
+    if (tintaCritica(p)) m.push(['erro', 'Tinta crítica', coresCriticas(p).map(s => `${s.nome} ${s.percentual}%`).join(', ')]);
     const acabando = previsoesProximas(p);
-    if (acabando.length) m.push(['Acabando em breve', acabando.map(([cor]) => `${cor} ${textoPrevisao(p, cor)}`).join(', ')]);
+    if (acabando.length) m.push(['aviso', 'Acabando em breve', acabando.map(([cor]) => `${cor} ${textoPrevisao(p, cor)}`).join(', ')]);
     const semEstoque = p.online ? semReposicao(p) : [];
-    if (semEstoque.length) m.push(['Sem reposição no estoque', semEstoque.join(', ')]);
-    if (p.leitura_suspeita) m.push(['Leitura não confiável', avisoLeituraSuspeita(p)]);
+    if (semEstoque.length) m.push(['erro', 'Acabando sem reposição no estoque', semEstoque.join(', ')]);
+    if (p.leitura_suspeita) m.push(['aviso', 'Leitura não confiável', avisoLeituraSuspeita(p)]);
     return m;
   }
-  function estado(p) {
-    if (ehUSB(p)) return 'usb';
-    if (estaOffline(p)) return 'erro';
-    return motivos(p).length ? 'aviso' : 'ok';
+  // Ordem da lista: crítico, atenção, ok, offline (USB por último: não é monitorada)
+  function urgencia(p) {
+    if (ehUSB(p)) return 4;
+    if (estaOffline(p)) return 3;
+    const m = motivos(p);
+    if (m.some(([g]) => g === 'erro')) return 0;
+    return m.length ? 1 : 2;
   }
   function corDoSuprimento(nome) {
     const n = (nome || '').toLowerCase();
@@ -61,103 +78,257 @@
     if (/magenta/.test(n)) return 'var(--mg)';
     if (/amarelo|yellow/.test(n)) return 'var(--yw)';
     if (/preto|black/.test(n)) return 'var(--bk)';
-    return '#8C96A8';
+    return 'var(--neutro)';
   }
-  const menorNivel = p => (p.suprimentos || []).reduce((m, s) => Math.min(m, s.percentual), 101);
-  const setor = p => p.localizacao || 'Sem setor';
+  const ROTULO_NIVEL = { cr: 'Crítico', wn: 'Atenção', ok: 'OK', nd: 'Sem leitura' };
+  const classeDoSuprimento = s => nivelValido(s) ? classeNivel(s.percentual) : 'nd';
+
+  function passaFiltro(p, f = filtro) {
+    if (f === 'online') return !ehUSB(p) && !estaOffline(p);
+    if (f === 'offline') return estaOffline(p);
+    if (f === 'baixa') return tintaBaixa(p);
+    if (f === 'critica') return tintaCritica(p);
+    return true;
+  }
+  function passaBusca(p) {
+    const q = $('busca').value.trim().toLowerCase();
+    if (!q) return true;
+    return `${nomeImp(p)} ${p.nome || ''} ${setor(p)} ${enderecoImpressora(p)} ${p.numero_serie || ''}`.toLowerCase().includes(q);
+  }
+
+  // ── Contagens dos filtros e indicadores ──────────────────────────────────────
+  function renderResumo() {
+    for (const f of ['todas', 'online', 'offline', 'baixa']) {
+      document.querySelector(`[data-qt="${f}"]`).textContent = dados.length ? dados.filter(p => passaFiltro(p, f)).length : '';
+    }
+    const ind = (cls, f, valor, rotulo) =>
+      `<button type="button" class="indicador ${cls}" data-f="${f}" aria-pressed="${filtro === f}"><b>${valor}</b><span>${rotulo}</span></button>`;
+    $('indicadores').innerHTML = dados.length
+      ? ind('', 'todas', dados.length, 'impressoras') +
+        ind('on', 'online', dados.filter(p => passaFiltro(p, 'online')).length, 'online') +
+        ind('off', 'offline', dados.filter(estaOffline).length, 'offline') +
+        ind('cr', 'critica', dados.filter(tintaCritica).length, 'com tinta crítica')
+      : '';
+  }
+
+  // ── Lista ─────────────────────────────────────────────────────────────────────
+  function miniBarras(p) {
+    const sup = p.online ? (p.suprimentos || []).filter(nivelValido) : [];
+    if (!sup.length) return '';
+    return `<span class="mini" aria-hidden="true">${sup.map(s =>
+      `<span class="${classeNivel(s.percentual) === 'cr' ? 'cr' : ''}" style="--cor:${corDoSuprimento(s.nome)}"><i style="height:${pct(s.percentual)}%"></i></span>`).join('')}</span>`;
+  }
+  function resumoNiveis(p) {
+    const sup = p.online ? (p.suprimentos || []).filter(nivelValido) : [];
+    return sup.length ? '. Níveis: ' + sup.map(s => `${s.nome} ${s.percentual}%`).join(', ') : '';
+  }
 
   function renderLista() {
-    const q = document.getElementById('busca').value.toLowerCase();
-    const vis = dados.filter(p => `${setor(p)} ${p.modelo || ''} ${p.nome || ''} ${enderecoImpressora(p)} ${p.numero_serie || ''}`.toLowerCase().includes(q));
-    const chave = p => grupo === 'setor' ? setor(p) : ROTULO[estado(p)];
-    vis.sort((a, b) => grupo === 'setor'
-      ? setor(a).localeCompare(setor(b), 'pt') || PESO[estado(a)] - PESO[estado(b)]
-      : PESO[estado(a)] - PESO[estado(b)] || setor(a).localeCompare(setor(b), 'pt'));
-    const grupos = {};
-    vis.forEach(p => (grupos[chave(p)] ??= []).push(p));
-
-    const n = e => dados.filter(p => estado(p) === e).length;
-    document.getElementById('resumo').innerHTML =
-      `<span><b>${dados.length}</b> impressoras</span><span class="r-erro"><b>${n('erro')}</b> fora da rede</span><span class="r-aviso"><b>${n('aviso')}</b> com atenção</span>`;
-
-    document.getElementById('itens').innerHTML = Object.entries(grupos).map(([g, ps]) =>
-      `<div class="grupo">${esc(g)}</div>` + ps.map(p => {
-        const m = menorNivel(p), mot = motivos(p)[0];
-        return `<button type="button" class="item ${estado(p)}" role="option" data-id="${p.id}" aria-selected="${p.id === selecionada}">
-          <span class="ponto" aria-hidden="true"></span>
-          <span><b>${esc(grupo === 'setor' ? (p.modelo || p.nome) : setor(p))}</b><small>${esc(enderecoImpressora(p))}${mot ? ' · ' + esc(mot[0]) : ''}</small></span>
-          <span class="min ${m <= NIVEL_CRITICO ? 'baixo' : ''}">${m <= 100 && p.online ? m + '%' : ''}</span></button>`;
-      }).join('')).join('') || '<p class="vazio">Nenhuma impressora encontrada.</p>';
+    renderResumo();
+    const box = $('itens');
+    if (erroCarga && !dados.length) {
+      box.innerHTML = `<div class="vazio erro"><p>Não foi possível carregar as impressoras. Verifique a conexão com o servidor.</p><button type="button" class="bt" data-acao="recarregar">Tentar de novo</button></div>`;
+      return;
+    }
+    if (!dados.length) { box.innerHTML = '<p class="vazio">Nenhuma impressora cadastrada.</p>'; return; }
+    const vis = dados.filter(p => passaFiltro(p) && passaBusca(p))
+      .sort((a, b) => urgencia(a) - urgencia(b) || menorNivel(a) - menorNivel(b) || setor(a).localeCompare(setor(b), 'pt-BR'));
+    if (!vis.length) {
+      box.innerHTML = `<div class="vazio"><p>Nenhuma impressora encontrada com essa busca e esse filtro.</p><button type="button" class="bt" data-acao="limpar">Limpar busca e filtro</button></div>`;
+      return;
+    }
+    const focoNaLista = box.contains(document.activeElement);
+    box.innerHTML = vis.map(p => {
+      const u = urgencia(p), mot = motivos(p), m = mot.find(([g]) => g === 'erro') || mot[0];
+      const alerta = m && u < 3 ? `<span class="alerta ${u === 0 ? '' : 'wn'}">${esc(m[1])}</span>` : '<span></span>';
+      const situacao = situacaoImpressora(p);
+      return `<button type="button" class="item" role="option" data-id="${Number(p.id)}" aria-selected="${p.id === selecionada}"
+          aria-label="${esc(`${nomeImp(p)}, ${setor(p)}, ${enderecoImpressora(p)}, ${ROTULO_SITUACAO[situacao]}${m ? ', ' + m[1] : ''}${resumoNiveis(p)}`)}">
+        <span><span class="nome">${esc(nomeImp(p))}</span><small>${esc(setor(p))} · ${esc(enderecoImpressora(p) || '–')}</small></span>
+        <span class="selo ${situacao}">${ROTULO_SITUACAO[situacao]}</span>
+        <span class="linha">${alerta}${miniBarras(p)}</span>
+      </button>`;
+    }).join('');
+    if (focoNaLista) box.querySelector(`.item[data-id="${selecionada}"]`)?.focus({ preventScroll: true });
   }
 
-  function renderDetalhe() {
-    const det = document.getElementById('det');
-    const p = dados.find(x => x.id === selecionada);
-    if (!p) { det.innerHTML = `<div class="det-vazio">${dados.length ? 'Escolha uma impressora na lista.' : 'Nenhuma impressora cadastrada.'}</div>`; return; }
-    const e = estado(p), sup = p.suprimentos || [], mot = motivos(p);
-    const daImp = notifs.filter(n => p.ip && n.ip === p.ip).slice(0, 6);
-    det.innerHTML = `
-      <div class="det-topo">
-        <div><h1>${esc(setor(p))}</h1><div class="sub">${esc(p.modelo || p.nome || '')} · ${esc(enderecoImpressora(p))}</div></div>
-        <span class="estado ${e}">${ROTULO[e]}</span>
-      </div>
-      ${mot.map(([t, d]) => `<div class="caixa ${e === 'erro' ? 'erro' : 'aviso'}"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('')}
-      <div class="blocos">
-        <div class="bloco"><h2>Tinta e toner</h2>
-          ${sup.length ? sup.map(s => `
-            <div class="nv ${s.percentual <= NIVEL_CRITICO ? 'baixo' : ''}">
-              <span>${esc(s.nome)}</span>
-              <div class="t" role="progressbar" aria-label="${esc(s.nome)}" aria-valuenow="${s.percentual}" aria-valuemin="0" aria-valuemax="100"><i style="width:${s.percentual}%;background:${corDoSuprimento(s.nome)}"></i></div>
-              <b>${s.percentual}%</b>
-              <small>${[textoPrevisao(p, s.nome), ehUSB(p) ? '' : `${estoqueDaCor(p, s.nome)} no estoque`].filter(Boolean).join(' · ')}</small>
-            </div>`).join('') : `<p class="sub">${esc(motivoSemDados(p))}</p>`}
-          ${avisoSuprimentoParcial(p) ? `<p class="sub nota">${esc(avisoSuprimentoParcial(p))}</p>` : ''}
-        </div>
-        <div class="bloco"><h2>Ficha</h2><dl>
-          <dt>Setor</dt><dd>${esc(setor(p))}</dd>
-          <dt>Fabricante</dt><dd>${esc(p.nome || '–')}</dd>
-          <dt>Modelo</dt><dd>${esc(p.modelo || '–')}</dd>
-          <dt>Endereço</dt><dd>${esc(enderecoImpressora(p) || '–')}</dd>
-          <dt>Nº de série</dt><dd>${esc(p.numero_serie || '–')}</dd>
-          <dt>Tipo</dt><dd>${esc([p.tipo, p.material].filter(Boolean).join(', ') || '–')}</dd>
-          <dt>Lida às</dt><dd>${horaLeitura(p)}</dd></dl></div>
-        <div class="bloco largo"><h2>Notificações desta impressora</h2>
-          ${daImp.length ? `<ul class="hist">${daImp.map(n => `<li class="${n.situacao}"><time>${dataCurta(n.inicio)}</time><span><b>${esc(n.titulo)}</b>${n.situacao === 'resolvida' ? ' · resolvida' : ''}</span></li>`).join('')}</ul>
-            <a class="link" href="notificacoes.html">Ver todas as notificações</a>` : '<p class="sub">Nenhuma notificação nos últimos 30 dias.</p>'}
-        </div>
-      </div>
-      <div class="acoes">
-        ${temInterfaceWeb(p) ? `<a class="bt pri" href="http://${esc(p.ip)}" target="_blank" rel="noopener">Abrir página da impressora</a>` : ''}
-        ${hasPermission('impressoras') ? `<a class="bt" href="dispositivos.html?editar=${p.id}">Editar cadastro</a>` : ''}
-        <button type="button" class="bt" id="btLer">Ler agora</button>
+  // ── Ficha ─────────────────────────────────────────────────────────────────────
+  function cardsSuprimento(p) {
+    const sup = p.suprimentos || [];
+    if (!sup.length) return `<p class="sub">${esc(motivoSemDados(p))}</p>`;
+    const faltam = new Set(p.online ? semReposicao(p) : []);
+    return `<div class="cards">${sup.map(s => {
+      const cls = p.online ? classeDoSuprimento(s) : 'nd';
+      const nivel = nivelValido(s) ? pct(s.percentual) : null;
+      const previsao = textoPrevisao(p, s.nome);
+      const estoque = ehUSB(p) ? '' : `${estoqueDaCor(p, s.nome)} no estoque`;
+      return `<div class="card-sup" style="--cor:${corDoSuprimento(s.nome)}">
+        <div class="cab"><span>${esc(s.nome)}</span><span class="nivel ${cls}">${ROTULO_NIVEL[cls]}</span></div>
+        <span class="pct">${nivel === null ? '—' : nivel + '%'}</span>
+        <div class="t" role="progressbar" aria-label="Nível de ${esc(s.nome)}" aria-valuemin="0" aria-valuemax="100"${nivel === null ? '' : ` aria-valuenow="${nivel}"`}><i style="width:${nivel ?? 0}%"></i></div>
+        ${previsao ? `<small>Previsão: ${esc(previsao)}</small>` : ''}
+        ${estoque ? `<small class="${faltam.has(s.nome) ? 'falta' : ''}">${esc(estoque)}${faltam.has(s.nome) ? ' — acabando sem reposição' : ''}</small>` : ''}
       </div>`;
-    document.getElementById('btLer').onclick = () => carregar(true);
+    }).join('')}</div>
+    ${avisoSuprimentoParcial(p) ? `<p class="sub nota">${esc(avisoSuprimentoParcial(p))}</p>` : ''}`;
   }
 
-  function dataCurta(isoStr) {
-    const d = new Date(isoStr), hoje = new Date();
-    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  function blocoEstoque(p) {
+    if (ehUSB(p)) return '<p class="sub">Impressora USB: sem controle de estoque por aqui.</p>';
+    const cores = (p.suprimentos || []).map(s => s.nome);
+    if (!cores.length) return '<p class="sub">A impressora não informou as cores; não dá para cruzar com o estoque.</p>';
+    const faltam = p.online ? semReposicao(p) : [];
+    return `<dl>${cores.map(cor => {
+      const qtd = estoqueDaCor(p, cor);
+      return `<dt>${esc(cor)}</dt><dd class="${qtd === 0 ? 'falta' : ''}">${qtd} ${qtd === 1 ? 'unidade' : 'unidades'}</dd>`;
+    }).join('')}</dl>
+      <p class="sub nota">Grupo do estoque: ${esc(p.estoque_modelo_efetivo || '–')}</p>
+      ${faltam.length ? `<div class="caixa erro"><b>Acabando sem reposição</b><p>${esc(faltam.join(', '))}: nenhuma unidade no estoque.</p></div>` : ''}`;
+  }
+
+  // Histórico e contador vêm de rotas de Relatórios: só aparecem para quem tem essa permissão
+  const temValor = e => e && e.valor !== undefined;
+  function blocoContador(p) {
+    if (!hasPermission('relatorios') || ehUSB(p) || !p.online) return '';
+    const c = contadores.get(p.id);
+    const valor = temValor(c) ? (c.valor == null ? '—' : Number(c.valor).toLocaleString('pt-BR')) : c?.erro ? 'Não foi possível ler' : 'Lendo…';
+    return `<dt>Contador de páginas</dt><dd>${esc(valor)}</dd>`;
+  }
+
+  function graficoHistorico(linhas) {
+    const dias = [...new Set(linhas.map(l => l.dia))].sort();
+    if (dias.length < 2) return '<p class="sub">Ainda não há leituras suficientes nos últimos 30 dias.</p>';
+    // Largura do desenho = largura real do bloco, para o texto do gráfico não crescer junto
+    const L = Math.max(300, Math.min(1100, ($('det').clientWidth || 700) - 90)), A = 190, ml = 38, mr = 10, mt = 10, mb = 24;
+    const x = i => ml + (i * (L - ml - mr)) / (dias.length - 1);
+    const y = v => mt + ((100 - pct(v)) * (A - mt - mb)) / 100;
+    const porCor = new Map();
+    for (const l of linhas) {
+      if (!porCor.has(l.cor)) porCor.set(l.cor, []);
+      porCor.get(l.cor).push(l);
+    }
+    const fmt = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+    const grade = [0, 50, 100].map(v => `<line class="eixo" x1="${ml}" x2="${L - mr}" y1="${y(v)}" y2="${y(v)}"/><text x="${ml - 6}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`).join('');
+    const marcas = [...new Set([0, Math.floor((dias.length - 1) / 2), dias.length - 1])];
+    const rotulosX = marcas.map(i => `<text x="${x(i)}" y="${A - 6}" text-anchor="${i === 0 ? 'start' : i === dias.length - 1 ? 'end' : 'middle'}">${esc(fmt(dias[i]))}</text>`).join('');
+    const linhasSvg = [...porCor].map(([cor, pts]) => {
+      const pontos = pts.map(l => `${x(dias.indexOf(l.dia)).toFixed(1)},${y(l.percentual_medio).toFixed(1)}`).join(' ');
+      return `<polyline points="${pontos}" fill="none" stroke-width="2.5" stroke-linejoin="round" style="stroke:${corDoSuprimento(cor)}"/>`;
+    }).join('');
+    const descricao = [...porCor].map(([cor, pts]) => `${cor}: de ${pts[0].percentual_medio}% para ${pts[pts.length - 1].percentual_medio}%`).join('; ');
+    return `<div class="grafico"><svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(`Níveis nos últimos 30 dias. ${descricao}`)}">${grade}${rotulosX}${linhasSvg}</svg>
+      <div class="leg">${[...porCor.keys()].map(cor => `<span style="--cor:${corDoSuprimento(cor)}"><i></i>${esc(cor)}</span>`).join('')}</div></div>`;
+  }
+
+  function blocoHistorico(p) {
+    if (!hasPermission('relatorios') || ehUSB(p)) return '';
+    const h = historicos.get(p.id);
+    const corpo = temValor(h) ? graficoHistorico(h.valor)
+      : h?.erro ? '<p class="sub">Não foi possível carregar o histórico.</p><button type="button" class="bt" data-acao="historico">Tentar de novo</button>'
+      : '<p class="sub">Carregando histórico…</p>';
+    return `<div class="bloco largo"><h2>Histórico de níveis — 30 dias</h2>${corpo}</div>`;
+  }
+
+  function dataHora(iso) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d)) return '—';
+    const hoje = new Date(), hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     if (d.toDateString() === hoje.toDateString()) return `Hoje, ${hora}`;
     const ontem = new Date(hoje); ontem.setDate(hoje.getDate() - 1);
     if (d.toDateString() === ontem.toDateString()) return `Ontem, ${hora}`;
     return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + hora;
   }
 
+  function renderDetalhe() {
+    const det = $('det');
+    const p = dados.find(x => x.id === selecionada);
+    if (!p) {
+      det.innerHTML = `<div class="det-vazio">${dados.length ? 'Escolha uma impressora na lista.' : erroCarga ? 'Sem dados para mostrar.' : 'Nenhuma impressora cadastrada.'}</div>`;
+      return;
+    }
+    const situacao = situacaoImpressora(p), mot = motivos(p);
+    const daImp = notifs.filter(n => p.ip && n.ip === p.ip).slice(0, 6);
+    det.innerHTML = `
+      <div class="det-topo">
+        <button type="button" class="bt voltar" data-acao="voltar" aria-label="Voltar para a lista de impressoras">← Voltar</button>
+        <div><h1>${esc(nomeImp(p))}</h1><div class="sub">${esc(setor(p))} · ${esc(enderecoImpressora(p) || '–')}</div></div>
+        <span class="selo grande ${situacao}">${ROTULO_SITUACAO[situacao]}</span>
+      </div>
+      ${mot.map(([g, t, d]) => `<div class="caixa ${g}"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('')}
+      <div class="blocos">
+        <div class="bloco largo"><h2>Suprimentos</h2>${cardsSuprimento(p)}</div>
+        <div class="bloco"><h2>Ficha</h2><dl>
+          <dt>Modelo</dt><dd>${esc(p.modelo || '–')}</dd>
+          <dt>Fabricante</dt><dd>${esc(p.nome || '–')}</dd>
+          <dt>Setor / localização</dt><dd>${esc(setor(p))}</dd>
+          <dt>IP</dt><dd>${esc(enderecoImpressora(p) || '–')}</dd>
+          <dt>Nº de série</dt><dd>${esc(p.numero_serie || '–')}</dd>
+          <dt>Status</dt><dd>${esc(rotuloSituacao(p))}</dd>
+          <dt>Tipo</dt><dd>${esc([p.tipo, p.material].filter(Boolean).join(', ') || '–')}</dd>
+          ${blocoContador(p)}
+          <dt>Última leitura SNMP</dt><dd>${esc(dataHora(p.lido_em))}</dd></dl></div>
+        <div class="bloco"><h2>Estoque</h2>${blocoEstoque(p)}</div>
+        ${blocoHistorico(p)}
+        <div class="bloco largo"><h2>Notificações desta impressora</h2>
+          ${daImp.length ? `<ul class="hist">${daImp.map(n => `<li class="${n.situacao === 'resolvida' ? 'resolvida' : ''}"><time>${esc(dataHora(n.inicio))}</time><span><b>${esc(n.titulo)}</b>${n.situacao === 'resolvida' ? ' · resolvida' : ''}</span></li>`).join('')}</ul>
+            <a class="link" href="notificacoes.html">Ver todas as notificações</a>` : '<p class="sub">Nenhuma notificação nos últimos 30 dias.</p>'}
+        </div>
+      </div>
+      <div class="acoes">
+        ${temInterfaceWeb(p) && p.ip ? `<a class="bt pri" href="http://${esc(encodeURI(p.ip))}" target="_blank" rel="noopener">Abrir interface da impressora</a>` : ''}
+        ${hasPermission('impressoras') ? `<a class="bt" href="dispositivos.html?editar=${Number(p.id)}">Editar cadastro</a>` : ''}
+        <button type="button" class="bt" data-acao="ler" id="btLer">Ler agora</button>
+      </div>`;
+    carregarExtras(p);
+  }
+
+  // Cache de 5 min (a lista atualiza a cada 30 s; histórico e contador não precisam).
+  // Em erro também espera os 5 min, salvo quando a pessoa clica em "Tentar de novo".
+  async function buscarExtra(mapa, id, url, extrair) {
+    const atual = mapa.get(id);
+    if (atual && (atual.carregando || Date.now() - atual.em < CACHE_EXTRA_MS)) return;
+    mapa.set(id, { ...(atual || {}), carregando: true });
+    try {
+      const r = await fetch(url, { headers: authHeaders() });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      mapa.set(id, { em: Date.now(), valor: extrair(await r.json()) });
+    } catch (e) {
+      console.error(e);
+      mapa.set(id, { ...(temValor(atual) ? { valor: atual.valor } : {}), em: Date.now(), erro: true });
+    }
+    if (id === selecionada) renderDetalhe();
+  }
+  function carregarExtras(p) {
+    if (!hasPermission('relatorios') || ehUSB(p)) return;
+    buscarExtra(historicos, p.id, `/api/relatorios/tinta/${Number(p.id)}`, j => Array.isArray(j) ? j : []);
+    if (p.online) buscarExtra(contadores, p.id, `/api/relatorios/paginas/${Number(p.id)}?periodo=dia`, j => j?.total_atual ?? null);
+  }
+
+  // ── Dados ─────────────────────────────────────────────────────────────────────
+  function renderFaixaErro() {
+    const f = $('faixaErro');
+    f.hidden = !(erroCarga && dados.length);
+    f.innerHTML = f.hidden ? '' : '<span>Não foi possível atualizar agora; os dados mostrados podem estar desatualizados.</span><button type="button" class="bt" data-acao="recarregar">Tentar de novo</button>';
+  }
+
   async function carregar(forcar = false) {
-    const bt = document.getElementById('btLer');
-    if (bt) { bt.disabled = true; bt.textContent = 'Lendo…'; }
+    const bt = $('btLer');
+    if (bt && forcar) { bt.disabled = true; bt.textContent = 'Lendo…'; }
     try {
       const res = await fetch('/api/dashboard' + (forcar ? '?atualizar=1' : ''), { headers: authHeaders() });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      dados = await res.json();
+      const j = await res.json();
+      if (!Array.isArray(j)) throw new Error('Resposta inesperada do servidor');
+      dados = j; erroCarga = false;
+      if (forcar) contadores.delete(selecionada);
       if (!dados.some(p => p.id === selecionada)) {
-        selecionada = [...dados].sort((a, b) => PESO[estado(a)] - PESO[estado(b)])[0]?.id ?? null;
+        selecionada = [...dados].sort((a, b) => urgencia(a) - urgencia(b))[0]?.id ?? null;
       }
-      renderLista(); renderDetalhe();
     } catch (e) {
       console.error(e);
-      document.getElementById('itens').innerHTML = '<p class="vazio erro">Não foi possível carregar as impressoras. Verifique a conexão com o servidor e clique em "Ler agora".</p>';
+      erroCarga = true;
     }
+    renderFaixaErro(); renderLista(); renderDetalhe();
   }
 
   async function carregarNotificacoes() {
@@ -171,29 +342,48 @@
     } catch { /* a ficha funciona sem as notificações */ }
   }
 
-  document.getElementById('itens').addEventListener('click', ev => {
-    const b = ev.target.closest('.item'); if (!b) return;
-    selecionada = Number(b.dataset.id);
-    history.replaceState(null, '', '#' + selecionada);
+  // ── Eventos (sem onclick inline) ─────────────────────────────────────────────
+  function selecionar(id) {
+    selecionada = id;
+    history.replaceState(null, '', '#' + id);
     renderLista(); renderDetalhe();
-    document.querySelector(`.item[data-id="${selecionada}"]`)?.focus();
-    if (window.matchMedia('(max-width: 860px)').matches) document.getElementById('det').scrollIntoView({ behavior: 'smooth' });
-  });
-  document.getElementById('itens').addEventListener('keydown', ev => {
-    if (!['ArrowDown', 'ArrowUp'].includes(ev.key)) return;
-    const itens = [...document.querySelectorAll('.item')], i = itens.indexOf(document.activeElement);
-    const prox = itens[i + (ev.key === 'ArrowDown' ? 1 : -1)];
-    if (prox) { ev.preventDefault(); prox.click(); }
-  });
-  document.getElementById('busca').addEventListener('input', renderLista);
-  document.querySelector('.seg').addEventListener('click', ev => {
-    const g = ev.target.dataset.g; if (!g) return;
-    grupo = g;
-    ev.currentTarget.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === ev.target));
-    renderLista();
-  });
+    $('det').scrollTop = 0;
+  }
 
-  function iniciarTimer() { clearInterval(timer); timer = setInterval(carregar, 30000); }
+  function aplicarFiltro(f) {
+    filtro = f;
+    document.querySelectorAll('#filtros button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === f));
+    renderLista();
+  }
+
+  function acao(ev) {
+    const b = ev.target.closest('[data-acao]'); if (!b) return;
+    const a = b.dataset.acao;
+    if (a === 'recarregar') carregar();
+    else if (a === 'ler') carregar(true);
+    else if (a === 'limpar') { $('busca').value = ''; aplicarFiltro('todas'); $('busca').focus(); }
+    else if (a === 'historico') { historicos.delete(selecionada); renderDetalhe(); }
+  }
+
+  $('itens').addEventListener('click', ev => {
+    const b = ev.target.closest('.item');
+    if (b) selecionar(Number(b.dataset.id)); else acao(ev);
+  });
+  $('itens').addEventListener('keydown', ev => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+    const itens = [...document.querySelectorAll('#itens .item')];
+    if (!itens.length) return;
+    const i = itens.indexOf(document.activeElement);
+    const prox = ev.key === 'Home' ? itens[0] : ev.key === 'End' ? itens[itens.length - 1] : itens[i + (ev.key === 'ArrowDown' ? 1 : -1)];
+    if (prox) { ev.preventDefault(); prox.focus(); }
+  });
+  $('filtros').addEventListener('click', ev => { const b = ev.target.closest('button[data-f]'); if (b) aplicarFiltro(b.dataset.f); });
+  $('indicadores').addEventListener('click', ev => { const b = ev.target.closest('button[data-f]'); if (b) aplicarFiltro(b.dataset.f); });
+  $('busca').addEventListener('input', renderLista);
+  $('det').addEventListener('click', acao);
+  $('faixaErro').addEventListener('click', acao);
+
+  function iniciarTimer() { clearInterval(timer); timer = setInterval(carregar, ATUALIZAR_MS); }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearInterval(timer); timer = null; } else { carregar(); iniciarTimer(); }
   });
