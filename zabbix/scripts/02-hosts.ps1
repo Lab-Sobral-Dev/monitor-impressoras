@@ -3,8 +3,8 @@
 # octeto = setor, versão SNMP (1 = v1, 2 = v2c)
 $tabela = [ordered]@{
   '8' = 'Recepcao', 2;  '13' = 'RH', 1;  '20' = 'Contabilidade', 1;  '32' = 'Financeiro', 2;  '61' = 'Logistica', 2
-  '77' = 'SemSetor', 2;  '92' = 'FisQuim', 1;  '97' = 'Producao', 2;  '98' = 'Producao', 2;  '99' = 'Qualidade', 1
-  '101' = 'Qualidade', 1;  '111' = 'SemSetor', 1;  '130' = 'TIMkt', 1;  '177' = 'Validacao', 1;  '180' = 'Manut', 1;  '210' = 'SemSetor', 1
+  '77' = 'PCP', 2;  '92' = 'FisQuim', 1;  '97' = 'Producao', 2;  '98' = 'Producao', 2;  '99' = 'Qualidade', 1
+  '101' = 'Qualidade', 1;  '111' = 'Diretoria', 1;  '130' = 'TIMkt', 1;  '177' = 'Validacao', 1;  '180' = 'Manut', 1;  '210' = 'FisQuim', 1
 }
 $grp = (Invoke-Zbx 'hostgroup.get' @{ filter = @{ name = 'Impressoras LAN' }; output = @('groupid') }).groupid
 $disc = (Invoke-Zbx 'hostgroup.get' @{ filter = @{ name = 'Discovered hosts' }; output = @('groupid') }).groupid
