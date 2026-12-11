@@ -163,6 +163,7 @@ body {
   --no-claro:   rgba(242,102,95,.15);
   --warn:       #F0A640;
   --warn-claro: rgba(240,166,64,.14);
+  --bk:         #9AA0A8;  /* preto visível sobre o fundo escuro */
 }
 
 
