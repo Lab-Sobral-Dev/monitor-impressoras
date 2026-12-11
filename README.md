@@ -161,10 +161,10 @@ npm test
 ## Principais Telas
 
 - `sessao.html`: aviso de sessao encerrada, com link para abrir o sistema pelo Gestao.
-- `admin.html`: dashboard administrativo.
+- `admin.html`: tela principal de impressoras (lista e ficha): busca, filtros, indicadores, suprimentos, previsão, estoque, histórico de 30 dias e contador (os dois últimos só com permissão de Relatórios).
 - `dispositivos.html`: lista e manutencao das impressoras.
 - `cadastrar.html`: cadastro de novos equipamentos.
-- `tinta.html`: acompanhamento dos niveis de tinta/toner.
+- `dashboard.html`, `tinta.html`, `monitor.html`: endereços antigos; redirecionam para `admin.html`.
 - `estoque.html`: controle de suprimentos.
 - `usuarios.html`: gerenciamento de usuarios.
 - `relatorios.html`: relatorios tecnicos e operacionais.

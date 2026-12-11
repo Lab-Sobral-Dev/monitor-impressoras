@@ -212,7 +212,7 @@ function initClock() {
 // Único lugar onde o menu é definido. [rótulo, página, permissão, páginas que
 // também acendem o item]
 const MENU = [
-  ['Impressoras',  'admin.html',        'dashboard',   ['tinta.html', 'dashboard.html']],
+  ['Impressoras',  'admin.html',        'dashboard',   []],
   ['Notificações', 'notificacoes.html', 'dashboard',   []],
   ['Cadastro',     'dispositivos.html', 'impressoras', ['cadastrar.html']],
   ['Estoque',      'estoque.html',      'estoque',     []],
