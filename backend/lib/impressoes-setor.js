@@ -28,6 +28,16 @@ function setorDaFila(fila) {
     return SETORES[base] || OUTROS;
 }
 
+// A mesma regra de setorDaFila, em SQL, para a coluna indicada (ex.: 'c.fila').
+// Usada no Conteúdo das impressões, para que as duas telas da Auditoria agrupem igual.
+function sqlSetorDaFila(coluna) {
+    const base = `LOWER(TRIM(COALESCE(${coluna}, '')))`;
+    const casos = Object.entries(SETORES)
+        .map(([fila, nome]) => `WHEN ${base} IN ('${fila}', '${fila}-driver', '${fila}-frente-verso') THEN '${nome}'`)
+        .join(' ');
+    return `(CASE ${casos} ELSE '${OUTROS}' END)`;
+}
+
 // Na fila IPP moderna o CUPS grava uma linha "total" por trabalho: a página vem vazia
 // (null) e o total de páginas impressas vem no campo de cópias. Na fila raw (contagem
 // do job_pages.log) a página é o número de páginas do documento, vezes as cópias.
@@ -95,4 +105,4 @@ function montarImpressoesPorSetor(registros, dias, agora = new Date()) {
     return { dias: listaDias, setores };
 }
 
-module.exports = { setorDaFila, paginasDoRegistro, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria, diaLocal, ultimosDias, montarImpressoesPorSetor, OUTROS };
+module.exports = { setorDaFila, sqlSetorDaFila, paginasDoRegistro, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria, diaLocal, ultimosDias, montarImpressoesPorSetor, OUTROS };

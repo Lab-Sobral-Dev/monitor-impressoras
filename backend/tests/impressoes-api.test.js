@@ -27,7 +27,7 @@ async function inserir(o) {
     await run(
         `INSERT INTO impressoes_conteudo (origem_id, job_id, fila, ip_destino, usuario, hostname_origem, documento, paginas, tipo, arquivos, impresso_em)
          VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        ['o', o.job, o.fila || 'FILA-X', o.ip, o.usuario, 'PC', o.documento, 1, o.tipo || 'pdf', o.arquivos === undefined ? '[]' : o.arquivos, o.em]
+        ['o', o.job, o.fila || 'qualidade', o.ip, o.usuario, 'PC', o.documento, o.paginas === undefined ? 1 : o.paginas, o.tipo || 'pdf', o.arquivos === undefined ? '[]' : o.arquivos, o.em]
     );
 }
 
@@ -45,7 +45,8 @@ beforeAll(async () => {
 
     await inserir({ job: 1, ip: '10.99.0.1', usuario: 'zz.ana', documento: 'Relatorio Mensal', em: iso(1), arquivos: JSON.stringify(['a/doc1.pdf']) });
     await inserir({ job: 2, ip: '10.99.0.1', usuario: 'zz.ana', documento: 'Outro', em: iso(2) });
-    await inserir({ job: 3, ip: '10.99.0.1', usuario: 'zz.bia', documento: 'Planilha', em: iso(3) });
+    await inserir({ job: 3, ip: '10.99.0.1', usuario: 'zz.bia', documento: 'Planilha', em: iso(3), fila: 'qualidade-driver', paginas: 5 });
+    await inserir({ job: 7, ip: '10.99.0.1', usuario: 'zz.caio', documento: 'Pedido', em: iso(1), fila: 'PCP-Compras-frente-verso', paginas: null });
     await inserir({ job: 4, ip: '10.99.9.9', usuario: 'zz.bia', documento: 'Sem Dono', em: iso(1), fila: 'FILA-DESC' });
     await inserir({ job: 5, ip: '10.99.0.1', usuario: 'zz.vinte', documento: 'Antigo', em: iso(20) });
     await inserir({ job: 6, ip: '10.99.0.1', usuario: 'zz.andamento', documento: 'Em andamento', em: iso(1), arquivos: null });
@@ -55,16 +56,20 @@ beforeAll(async () => {
     await run(`INSERT INTO printsrv_quedas (inicio, fim) VALUES (?, NULL)`, [iso(0.5)]);
 });
 
-test('agrupa por setor da impressora pelo IP e manda desconhecido para "Sem setor"', async () => {
+test('agrupa pelo setor da fila (como Impressões por setor), com documentos e páginas', async () => {
     const res = await request(app).get('/api/impressoes/setores').set(auth(sessao));
     expect(res.status).toBe(200);
-    const zeta = res.body.find(s => s.setor === 'Setor Zeta');
-    expect(zeta.total).toBe(3); // job 1, 2, 3 (sem duplicar pelo IP repetido, sem "em andamento")
-    expect(zeta.pessoas).toEqual([{ usuario: 'zz.ana', total: 2 }, { usuario: 'zz.bia', total: 1 }]);
-    expect(res.body.find(s => s.setor === 'Setor Duplicado')).toBeUndefined();
-    const sem = res.body.find(s => s.setor === 'Sem setor');
-    expect(sem.pessoas).toContainEqual({ usuario: 'zz.bia', total: 1 });
-    expect(res.body[res.body.length - 1].setor).toBe('Sem setor');
+    // Mesma regra da tela Impressões por setor: o cadastro da impressora (localização) não decide o setor
+    expect(res.body.find(s => s.setor === 'Setor Zeta')).toBeUndefined();
+    const q = res.body.find(s => s.setor === 'Qualidade');
+    expect(q.total).toBe(3); // jobs 1, 2 (qualidade) e 3 (qualidade-driver); sem "em andamento"
+    expect(q.paginas).toBe(7);
+    expect(q.pessoas).toEqual([{ usuario: 'zz.ana', total: 2, paginas: 2 }, { usuario: 'zz.bia', total: 1, paginas: 5 }]);
+    const pcp = res.body.find(s => s.setor === 'PCP/Compras');
+    expect(pcp).toEqual(expect.objectContaining({ total: 1, paginas: 0 })); // página desconhecida conta 0
+    const outros = res.body.find(s => s.setor === 'Outros');
+    expect(outros.pessoas).toContainEqual({ usuario: 'zz.bia', total: 1, paginas: 1 });
+    expect(res.body[res.body.length - 1].setor).toBe('Outros');
 });
 
 test('dias=30 inclui item de 20 dias e dias=7 não', async () => {
@@ -86,13 +91,15 @@ test('lista traz forma esperada, exclui em andamento e usa modelo/fila', async (
     const docs = res.body.registros.map(r => r.documento);
     expect(docs).not.toContain('Em andamento');
     const r1 = res.body.registros.find(r => r.documento === 'Relatorio Mensal');
-    expect(r1).toEqual(expect.objectContaining({ usuario: 'zz.ana', arquivos: 1, tipo: 'pdf', setor: 'Setor Zeta', impressora: 'ModeloZ' }));
+    expect(r1).toEqual(expect.objectContaining({ usuario: 'zz.ana', arquivos: 1, tipo: 'pdf', setor: 'Qualidade', impressora: 'ModeloZ' }));
     expect(res.body.registros.find(r => r.documento === 'Outro').arquivos).toBe(0);
     const sem = res.body.registros.find(r => r.documento === 'Sem Dono');
-    expect(sem.setor).toBe('Sem setor');
+    expect(sem.setor).toBe('Outros');
     expect(sem.impressora).toBe('FILA-DESC');
-    const filtrado = await request(app).get('/api/impressoes').query({ setor: 'Sem setor', busca: 'zz.' }).set(auth(sessao));
+    const filtrado = await request(app).get('/api/impressoes').query({ setor: 'Outros', busca: 'zz.' }).set(auth(sessao));
     expect(filtrado.body.registros.map(r => r.documento)).toEqual(['Sem Dono']);
+    const pcp = await request(app).get('/api/impressoes').query({ setor: 'PCP/Compras' }).set(auth(sessao));
+    expect(pcp.body.registros.map(r => r.documento)).toEqual(['Pedido']);
 });
 
 test('busca encontra pelo nome do documento', async () => {

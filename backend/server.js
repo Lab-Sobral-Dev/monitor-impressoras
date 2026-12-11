@@ -8,7 +8,7 @@ const rateLimit    = require('express-rate-limit');
 const crypto       = require('crypto');
 const fs           = require('fs');
 const path         = require('path');
-const { montarImpressoesPorSetor, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria } = require('./lib/impressoes-setor');
+const { montarImpressoesPorSetor, SQL_PAGINAS_IMPRESSAS, registroDeAuditoria, sqlSetorDaFila, OUTROS: OUTROS_SETOR } = require('./lib/impressoes-setor');
 const { coletarConteudos, registrarAlcance, limparConteudosAntigos } = require('./lib/impressoes-conteudo');
 
 const {
@@ -1566,16 +1566,17 @@ function limitePeriodoImpressoes(valor) {
     return new Date(Date.now() - dias * 86400000).toISOString();
 }
 
-// Setor/modelo da impressora de rede pelo IP (uma só, mesmo com cadastros repetidos); USB não tem IP
-const SQL_SETOR_IMPRESSORA = `(SELECT NULLIF(TRIM(p.localizacao), '') FROM impressoras p
-    WHERE p.ip = c.ip_destino AND COALESCE(p.conexao, 'rede') <> 'usb' ORDER BY p.id LIMIT 1)`;
+// Setor pelo nome da fila, igual à tela Impressões por setor; modelo da impressora de rede pelo IP (USB não tem IP)
+const SQL_SETOR_CONTEUDO = sqlSetorDaFila('c.fila');
 const SQL_MODELO_IMPRESSORA = `(SELECT NULLIF(TRIM(p.modelo), '') FROM impressoras p
     WHERE p.ip = c.ip_destino AND COALESCE(p.conexao, 'rede') <> 'usb' ORDER BY p.id LIMIT 1)`;
 
 app.get('/api/impressoes/setores', exigirVerImpressoes, async (req, res, next) => {
     try {
+        // total = documentos impressos; paginas = soma das páginas (página desconhecida conta 0)
         const linhas = await consultarTodos(
-            `SELECT COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') AS setor, c.usuario AS usuario, COUNT(*) AS total
+            `SELECT ${SQL_SETOR_CONTEUDO} AS setor, c.usuario AS usuario, COUNT(*) AS total,
+                    COALESCE(SUM(c.paginas), 0) AS paginas
              FROM impressoes_conteudo c
              WHERE c.arquivos IS NOT NULL AND c.impresso_em >= ?
              GROUP BY setor, c.usuario`,
@@ -1583,15 +1584,16 @@ app.get('/api/impressoes/setores', exigirVerImpressoes, async (req, res, next) =
         );
         const porSetor = new Map();
         for (const l of linhas) {
-            if (!porSetor.has(l.setor)) porSetor.set(l.setor, { setor: l.setor, total: 0, pessoas: [] });
+            if (!porSetor.has(l.setor)) porSetor.set(l.setor, { setor: l.setor, total: 0, paginas: 0, pessoas: [] });
             const s = porSetor.get(l.setor);
             s.total += l.total;
-            s.pessoas.push({ usuario: l.usuario, total: l.total });
+            s.paginas += l.paginas;
+            s.pessoas.push({ usuario: l.usuario, total: l.total, paginas: l.paginas });
         }
         const setores = [...porSetor.values()];
         for (const s of setores) s.pessoas.sort((a, b) => b.total - a.total || String(a.usuario).localeCompare(String(b.usuario)));
-        // "Sem setor" sempre por último
-        setores.sort((a, b) => (a.setor === 'Sem setor') - (b.setor === 'Sem setor') || a.setor.localeCompare(b.setor));
+        // "Outros" sempre por último
+        setores.sort((a, b) => (a.setor === OUTROS_SETOR) - (b.setor === OUTROS_SETOR) || a.setor.localeCompare(b.setor, 'pt-BR'));
         res.json(setores);
     } catch (err) { next(err); }
 });
@@ -1610,12 +1612,12 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
             params.push(`%${req.query.busca}%`, `%${req.query.busca}%`);
         }
         if (req.query.setor) {
-            condicoes.push(`COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') = ?`);
+            condicoes.push(`${SQL_SETOR_CONTEUDO} = ?`);
             params.push(String(req.query.setor));
         }
         const linhas = await consultarTodos(
             `SELECT c.id, c.usuario, c.documento, c.paginas, c.tipo, c.arquivos, c.impresso_em,
-                    COALESCE(${SQL_SETOR_IMPRESSORA}, 'Sem setor') AS setor,
+                    ${SQL_SETOR_CONTEUDO} AS setor,
                     COALESCE(${SQL_MODELO_IMPRESSORA}, c.fila) AS impressora
              FROM impressoes_conteudo c
              WHERE ${condicoes.join(' AND ')}

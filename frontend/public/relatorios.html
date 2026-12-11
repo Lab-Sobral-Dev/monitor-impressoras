@@ -38,7 +38,7 @@
     .imc-setor:hover,.imc-pessoa:hover{background:var(--bg)}
     .imc-setor:focus-visible,.imc-pessoa:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     .imc-setor[aria-pressed="true"],.imc-pessoa[aria-pressed="true"]{background:var(--accent-claro);border-left-color:var(--accent)}
-    .imc-tot{color:var(--mt);font-variant-numeric:tabular-nums;font-weight:700;font-size:13px}
+    .imc-tot{color:var(--mt);font-variant-numeric:tabular-nums;font-weight:700;font-size:13px;white-space:nowrap}
     .imc-direita{display:flex;flex-direction:column;min-height:0;overflow:hidden}
     .imc-lista{overflow-y:auto;flex:0 1 42%;min-height:120px;border-bottom:1px solid var(--bd)}
     .imc-lista table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -1469,6 +1469,10 @@
     const hora = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const avisar = t => { $('imcStatus').textContent = t; };
 
+    // Documentos impressos e páginas (como em Impressões por setor), lado a lado
+    const plural = (n, um, varios) => `${n} ${Number(n) === 1 ? um : varios}`;
+    const contagem = x => `<span class="imc-tot" title="${esc(plural(x.total, 'documento', 'documentos'))} · ${esc(plural(x.paginas ?? 0, 'página', 'páginas'))}">${esc(plural(x.total, 'doc', 'docs'))} · ${esc(plural(x.paginas ?? 0, 'pág', 'págs'))}</span>`;
+
     function liberarArquivo() { if (urlAtual) { URL.revokeObjectURL(urlAtual); urlAtual = null; } }
 
     function renderQuedas(quedas) {
@@ -1488,8 +1492,8 @@
         if (minha !== reqSet) return;
         if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
         box.innerHTML = j.map(s => `
-          <button type="button" class="imc-setor" data-setor="${esc(s.setor)}" aria-pressed="${setor === s.setor && !usuario}"><span>${esc(s.setor)}</span><span class="imc-tot">${esc(s.total)}</span></button>
-          ${s.pessoas.map(p => `<button type="button" class="imc-pessoa" data-setor="${esc(s.setor)}" data-usuario="${esc(p.usuario)}" aria-pressed="${setor === s.setor && usuario === p.usuario}"><span>${esc(p.usuario)}</span><span class="imc-tot">${esc(p.total)}</span></button>`).join('')}
+          <button type="button" class="imc-setor" data-setor="${esc(s.setor)}" aria-pressed="${setor === s.setor && !usuario}"><span>${esc(s.setor)}</span>${contagem(s)}</button>
+          ${s.pessoas.map(p => `<button type="button" class="imc-pessoa" data-setor="${esc(s.setor)}" data-usuario="${esc(p.usuario)}" aria-pressed="${setor === s.setor && usuario === p.usuario}"><span>${esc(p.usuario)}</span>${contagem(p)}</button>`).join('')}
         `).join('') || '<p class="imc-vazio">Nenhuma impressão capturada neste período.</p>';
       } catch (e) {
         console.error(e);
