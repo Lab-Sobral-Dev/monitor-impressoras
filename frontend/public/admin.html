@@ -39,6 +39,7 @@
   const $ = id => document.getElementById(id);
   const ATUALIZAR_MS = 30000, CACHE_EXTRA_MS = 5 * 60000;
   let dados = [], notifs = [], selecionada = Number(location.hash.slice(1)) || null, filtro = 'todas', timer = null, erroCarga = false;
+  const celular = window.matchMedia('(max-width: 860px)');
   const historicos = new Map(), contadores = new Map(); // id → { em, valor?, erro?, carregando? }
 
   // ── Situação e urgência ──────────────────────────────────────────────────────
@@ -247,11 +248,12 @@
       return;
     }
     const situacao = situacaoImpressora(p), mot = motivos(p);
+    const focoNaFicha = det.contains(document.activeElement); // a atualização de 30 s não pode jogar o foco fora
     const daImp = notifs.filter(n => p.ip && n.ip === p.ip).slice(0, 6);
     det.innerHTML = `
       <div class="det-topo">
         <button type="button" class="bt voltar" data-acao="voltar" aria-label="Voltar para a lista de impressoras">← Voltar</button>
-        <div><h1>${esc(nomeImp(p))}</h1><div class="sub">${esc(setor(p))} · ${esc(enderecoImpressora(p) || '–')}</div></div>
+        <div><h1 tabindex="-1">${esc(nomeImp(p))}</h1><div class="sub">${esc(setor(p))} · ${esc(enderecoImpressora(p) || '–')}</div></div>
         <span class="selo grande ${situacao}">${ROTULO_SITUACAO[situacao]}</span>
       </div>
       ${mot.map(([g, t, d]) => `<div class="caixa ${g}"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('')}
@@ -279,6 +281,7 @@
         ${hasPermission('impressoras') ? `<a class="bt" href="dispositivos.html?editar=${Number(p.id)}">Editar cadastro</a>` : ''}
         <button type="button" class="bt" data-acao="ler" id="btLer">Ler agora</button>
       </div>`;
+    if (focoNaFicha) det.querySelector(celular.matches ? '.voltar' : 'h1')?.focus({ preventScroll: true });
     carregarExtras(p);
   }
 
@@ -343,11 +346,30 @@
   }
 
   // ── Eventos (sem onclick inline) ─────────────────────────────────────────────
+  // No celular a ficha abre por cima da lista; o "voltar" do navegador também fecha
+  const detalheAberto = () => document.body.classList.contains('detalhe-aberto');
+  function abrirDetalhe() {
+    if (!detalheAberto()) history.pushState({ detalhe: true }, '', '#' + selecionada);
+    document.body.classList.add('detalhe-aberto');
+    $('det').querySelector('.voltar')?.focus();
+  }
+  function fecharDetalhe() {
+    document.body.classList.remove('detalhe-aberto');
+    $('itens').querySelector(`.item[data-id="${selecionada}"]`)?.focus();
+  }
+  function voltarParaLista() {
+    if (history.state?.detalhe) history.back(); else fecharDetalhe();
+  }
+  window.addEventListener('popstate', () => { if (detalheAberto()) fecharDetalhe(); });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && detalheAberto()) voltarParaLista(); });
+  celular.addEventListener('change', () => { if (!celular.matches) document.body.classList.remove('detalhe-aberto'); });
+
   function selecionar(id) {
     selecionada = id;
-    history.replaceState(null, '', '#' + id);
+    if (!celular.matches) history.replaceState(null, '', '#' + id);
     renderLista(); renderDetalhe();
     $('det').scrollTop = 0;
+    if (celular.matches) abrirDetalhe();
   }
 
   function aplicarFiltro(f) {
@@ -363,6 +385,7 @@
     else if (a === 'ler') carregar(true);
     else if (a === 'limpar') { $('busca').value = ''; aplicarFiltro('todas'); $('busca').focus(); }
     else if (a === 'historico') { historicos.delete(selecionada); renderDetalhe(); }
+    else if (a === 'voltar') voltarParaLista();
   }
 
   $('itens').addEventListener('click', ev => {

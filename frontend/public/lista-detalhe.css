@@ -150,3 +150,27 @@ dt { color: var(--mt); } dd { margin: 0; font-weight: 700; overflow-wrap: anywhe
 .bt.pri:hover { background: var(--bt-pri-hover); border-color: var(--bt-pri-hover); }
 .pg-imp dd.falta { color: var(--no); }
 .faixa-erro[hidden] { display: none; }
+
+/* Impressoras no celular: a lista é a tela inicial; o detalhe abre por cima */
+@media (max-width: 860px) {
+  .pg-imp { height: auto; min-height: calc(100vh - 54px); }
+  .pg-imp .vista { grid-template-columns: 1fr; }
+  .pg-imp .col { max-height: none; border-bottom: 0; }
+  .pg-imp .itens { overflow: visible; }
+  .barra { padding: 12px; }
+  .barra input[type="search"] { max-width: none; flex-basis: 100%; }
+  .indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+  .indicador b { font-size: 22px; }
+  .filtros button, .indicador, .pg-imp .item, .bt, .voltar { min-height: 44px; }
+  .pg-imp .det {
+    position: fixed; inset: 0; z-index: 150; background: var(--bg); padding: 12px 14px 32px;
+    transform: translateX(100%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s;
+  }
+  body.detalhe-aberto { overflow: hidden; }
+  body.detalhe-aberto .pg-imp .det { transform: none; visibility: visible; transition: transform .2s ease; }
+  .det-topo .voltar { display: inline-flex; align-items: center; flex-basis: 100%; justify-content: flex-start; width: auto; }
+  .det-topo h1 { font-size: 22px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .hist li { grid-template-columns: 1fr; gap: 2px; }
+  .acoes .bt { flex: 1 1 100%; text-align: center; }
+}
