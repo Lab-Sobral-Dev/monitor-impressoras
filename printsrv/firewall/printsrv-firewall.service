@@ -1,0 +1,13 @@
+[Unit]
+Description=PRINTSRV: porta 8631 só para o Tinta Branca (.214)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/printsrv-firewall/api-8631.sh aplicar
+ExecStop=/opt/printsrv-firewall/api-8631.sh remover
+
+[Install]
+WantedBy=multi-user.target
