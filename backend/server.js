@@ -181,6 +181,15 @@ const ADMIN_USER = 'admin';
 
 const adminTokens = new Map();
 const PERMISSOES_PADRAO = ['dashboard', 'impressoras', 'estoque', 'relatorios', 'usuarios', 'imprimir'];
+// Login que chega pelo SSO sem cadastro prévio
+const PERMISSOES_SSO_NOVO = ['dashboard'];
+
+// Derruba todas as sessões já emitidas de um usuário (acesso mudou ou conta excluída)
+function derrubarSessoes(userId) {
+    for (const [tk, entry] of adminTokens) {
+        if (entry && typeof entry === 'object' && String(entry.userId) === String(userId)) adminTokens.delete(tk);
+    }
+}
 
 function normalizarPermissoes(valor) {
     if (!valor) return [...PERMISSOES_PADRAO];
@@ -323,11 +332,12 @@ function provisionarUsuarioAcoplado(sub, nomeExibicao) {
             if (user) return resolve(user);
             try {
                 // Senha aleatória e nunca comunicada — esta conta só entra via SSO.
-                // Só chega aqui quem já passou pelo gate `ti.monitoramento.read` no Gestão.
+                // O gate do Gestão (`ti.monitoramento.read`) é de leitura: quem chega sem
+                // cadastro prévio entra como operador só com o painel; a TI promove na tela de Usuários.
                 const hash = await hashSenha(crypto.randomBytes(32).toString('hex'));
                 db.run(
-                    `INSERT INTO usuarios (nome, usuario, senha_hash, perfil, permissoes) VALUES (?, ?, ?, 'admin', ?)`,
-                    [nomeExibicao || sub, sub, hash, JSON.stringify(PERMISSOES_PADRAO)],
+                    `INSERT INTO usuarios (nome, usuario, senha_hash, perfil, permissoes) VALUES (?, ?, ?, 'operador', ?)`,
+                    [nomeExibicao || sub, sub, hash, JSON.stringify(PERMISSOES_SSO_NOVO)],
                     function (e) {
                         if (e) return reject(e);
                         db.get('SELECT * FROM usuarios WHERE id = ?', [this.lastID], (e2, novoUser) => {
@@ -1142,11 +1152,37 @@ app.get('/api/usuarios', exigirPermissao('usuarios'), (req, res) => {
 
 // Cadastro prévio: o login deve ser o mesmo do Gestão. Ao entrar pelo SSO, a
 // pessoa já encontra o perfil e as permissões definidos aqui (sem cadastro
-// prévio, o SSO cria o usuário como admin).
+// prévio, o SSO cria o usuário como operador só com o painel).
+//
+// Travas para a permissão 'usuarios' não virar admin:
+// - só admin cria admin, muda perfil ou mexe numa conta admin;
+// - ninguém muda o próprio perfil, permissões ou situação, nem exclui a própria conta;
+// - nunca fica sem nenhum admin ativo.
+// Mudar perfil, permissões ou situação (e excluir) derruba as sessões já emitidas da conta.
+const ehAdmin = user => user?.perfil === 'admin';
+const ehPropriaConta = (req, alvo) => req.adminUser?.userId != null && String(req.adminUser.userId) === String(alvo.id);
+
+function buscarUsuario(id) {
+    return new Promise((resolve, reject) =>
+        db.get('SELECT id, perfil, ativo FROM usuarios WHERE id = ?', [id], (e, r) => e ? reject(e) : resolve(r)));
+}
+
+// Outro admin ativo além do alvo?
+async function existeOutroAdminAtivo(alvoId) {
+    const [r] = await consultarTodos(
+        "SELECT COUNT(*) AS total FROM usuarios WHERE perfil = 'admin' AND ativo = 1 AND id <> ?", [alvoId]);
+    return r.total > 0;
+}
+
+const MSG_SO_ADMIN = 'Somente um administrador pode fazer esta alteração.';
+const MSG_PROPRIA_CONTA = 'Você não pode alterar o próprio perfil, permissões ou situação.';
+const MSG_ULTIMO_ADMIN = 'Não é possível deixar o sistema sem nenhum administrador ativo.';
+
 app.post('/api/usuarios', exigirPermissao('usuarios'), async (req, res) => {
     const { nome, usuario, perfil, permissoes } = req.body;
     if (!nome || !usuario) return res.status(400).json({ erro: 'Nome e usuário são obrigatórios.' });
-    const perfilFinal = perfil === 'operador' ? 'operador' : 'admin';
+    if (!ehAdmin(req.adminUser) && perfil === 'admin') return res.status(403).json({ erro: MSG_SO_ADMIN });
+    const perfilFinal = !ehAdmin(req.adminUser) || perfil === 'operador' ? 'operador' : 'admin';
     const permsFinal = perfilFinal === 'admin' ? PERMISSOES_PADRAO : normalizarPermissoes(permissoes);
     try {
         // Senha aleatória e nunca comunicada — a conta só entra via SSO.
@@ -1167,12 +1203,28 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     if (ver_impressoes !== undefined && !podeLiberarImpressoes(req.adminUser)) {
         return res.status(403).json({ erro: 'Somente quem já vê as impressões pode liberar este acesso.' });
     }
+    let alvo;
+    try { alvo = await buscarUsuario(req.params.id); } catch { return res.status(500).json({ erro: 'Erro ao atualizar.' }); }
+    if (!alvo) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+
+    const mudaAcesso = ativo !== undefined || perfil !== undefined || permissoes !== undefined;
+    if (mudaAcesso && ehPropriaConta(req, alvo)) return res.status(403).json({ erro: MSG_PROPRIA_CONTA });
+    const perfilFinal = perfil === undefined ? undefined : (perfil === 'operador' ? 'operador' : 'admin');
+    // A tela sempre manda o perfil junto das permissões: "operador" para quem já é operador é permitido
+    if (!ehAdmin(req.adminUser) && (perfilFinal === 'admin' || alvo.perfil === 'admin')) {
+        return res.status(403).json({ erro: MSG_SO_ADMIN });
+    }
+    const deixaDeSerAdminAtivo = alvo.perfil === 'admin' && alvo.ativo === 1
+        && ((ativo !== undefined && !ativo) || perfilFinal === 'operador');
+    try {
+        if (deixaDeSerAdminAtivo && !(await existeOutroAdminAtivo(alvo.id))) return res.status(400).json({ erro: MSG_ULTIMO_ADMIN });
+    } catch { return res.status(500).json({ erro: 'Erro ao atualizar.' }); }
+
     const fields = [];
     const vals   = [];
     if (nome  !== undefined) { fields.push('nome = ?');  vals.push(nome.trim()); }
     if (ativo !== undefined) { fields.push('ativo = ?'); vals.push(ativo ? 1 : 0); }
-    if (perfil !== undefined) {
-        const perfilFinal = perfil === 'operador' ? 'operador' : 'admin';
+    if (perfilFinal !== undefined) {
         fields.push('perfil = ?'); vals.push(perfilFinal);
         fields.push('permissoes = ?'); vals.push(JSON.stringify(perfilFinal === 'admin' ? PERMISSOES_PADRAO : normalizarPermissoes(permissoes)));
     } else if (permissoes !== undefined) {
@@ -1186,26 +1238,35 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
         if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
         if (ver_impressoes !== undefined) {
             console.log(`[ver_impressoes] ${req.adminUser.usuario} definiu ver_impressoes=${ver_impressoes ? 1 : 0} para o usuário ${req.params.id} em ${new Date().toISOString()}`);
-            if (!ver_impressoes) {
-                // Revogação imediata: derruba as sessões já emitidas desse usuário
-                for (const [tk, entry] of adminTokens) {
-                    if (entry && typeof entry === 'object' && String(entry.userId) === String(req.params.id)) adminTokens.delete(tk);
-                }
-            }
         }
+        if (mudaAcesso) {
+            console.log(`[usuarios] ${req.adminUser.usuario} alterou o acesso do usuário ${req.params.id}: ${JSON.stringify({ ativo, perfil: perfilFinal, permissoes })}`);
+        }
+        // Acesso mudou: as sessões abertas carregam o acesso antigo e caem na hora
+        if (mudaAcesso || (ver_impressoes !== undefined && !ver_impressoes)) derrubarSessoes(req.params.id);
         res.json({ ok: true });
     });
 });
 
-app.delete('/api/usuarios/:id', exigirPermissao('usuarios'), (req, res) => {
-    db.get('SELECT COUNT(*) AS total FROM usuarios WHERE ativo = 1', [], (err, row) => {
-        if (err) return res.status(500).json({ erro: 'Erro interno.' });
-        if (row.total <= 1) return res.status(400).json({ erro: 'Não é possível remover o único usuário ativo.' });
-        db.run('DELETE FROM usuarios WHERE id = ?', [req.params.id], function(err) {
-            if (err) return res.status(500).json({ erro: 'Erro ao remover.' });
-            if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
-            res.status(204).end();
-        });
+app.delete('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
+    let alvo;
+    try { alvo = await buscarUsuario(req.params.id); } catch { return res.status(500).json({ erro: 'Erro interno.' }); }
+    if (!alvo) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+    if (ehPropriaConta(req, alvo)) return res.status(403).json({ erro: 'Você não pode excluir a própria conta.' });
+    if (!ehAdmin(req.adminUser) && alvo.perfil === 'admin') return res.status(403).json({ erro: MSG_SO_ADMIN });
+    try {
+        if (alvo.perfil === 'admin' && alvo.ativo === 1 && !(await existeOutroAdminAtivo(alvo.id))) {
+            return res.status(400).json({ erro: MSG_ULTIMO_ADMIN });
+        }
+        const [{ total }] = await consultarTodos('SELECT COUNT(*) AS total FROM usuarios WHERE ativo = 1');
+        if (total <= 1 && alvo.ativo === 1) return res.status(400).json({ erro: 'Não é possível remover o único usuário ativo.' });
+    } catch { return res.status(500).json({ erro: 'Erro interno.' }); }
+    db.run('DELETE FROM usuarios WHERE id = ?', [req.params.id], function(err) {
+        if (err) return res.status(500).json({ erro: 'Erro ao remover.' });
+        if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+        console.log(`[usuarios] ${req.adminUser.usuario} excluiu o usuário ${req.params.id}`);
+        derrubarSessoes(req.params.id);
+        res.status(204).end();
     });
 });
 

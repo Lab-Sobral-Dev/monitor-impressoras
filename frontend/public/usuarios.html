@@ -86,7 +86,7 @@
     </div>
     <p style="font-size:12px;color:var(--mt);margin:-4px 0 12px;line-height:1.5">
       O acesso é feito pelo Gestão — não há senha neste sistema. Use o mesmo login do Gestão para que a pessoa
-      já entre com o perfil e as permissões definidos aqui. Quem entra sem cadastro prévio é criado como Administrador.
+      já entre com o perfil e as permissões definidos aqui. Quem entra sem cadastro prévio é criado como Operador, só com o painel de impressoras.
     </p>
     <label>Perfil</label>
     <select id="uPerfil" onchange="togglePermEditor('novo')" style="width:100%;background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:8px;padding:10px;margin-bottom:10px">
@@ -240,7 +240,7 @@
       </div>
       <div class="section-title" style="margin-top:18px">Editar permissões</div>
       <select id="acessoPerfil" onchange="togglePermEditor('acesso')" style="width:100%;background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:8px;padding:10px">
-        <option value="admin" ${u.perfil === 'admin' ? 'selected' : ''}>Administrador</option>
+        ${souAdmin() || u.perfil === 'admin' ? `<option value="admin" ${u.perfil === 'admin' ? 'selected' : ''}>Administrador</option>` : ''}
         <option value="operador" ${u.perfil !== 'admin' ? 'selected' : ''}>Operador com permissões</option>
       </select>
       <div class="perm-editor" id="permsAcesso"></div>
@@ -253,6 +253,11 @@
     renderPermEditor('permsAcesso', perms);
     togglePermEditor('acesso');
     document.getElementById('modalAcesso').classList.add('open');
+  }
+
+  // Só administrador cria ou promove administrador (o servidor também confere)
+  function souAdmin() {
+    try { return JSON.parse(sessionStorage.getItem('ic_token') || 'null')?.perfil === 'admin'; } catch { return false; }
   }
 
   function podeLiberarImpressoes() {
@@ -315,7 +320,7 @@
       if (!res.ok) { msg.textContent = json.erro || 'Erro ao criar usuário.'; return; }
       document.getElementById('uNome').value = '';
       document.getElementById('uUsuario').value = '';
-      document.getElementById('uPerfil').value = 'admin';
+      document.getElementById('uPerfil').value = souAdmin() ? 'admin' : 'operador';
       togglePermEditor('novo');
       msg.style.color = 'var(--ok)'; msg.textContent = '✓ Usuário criado com sucesso!';
       carregarUsuarios();
@@ -339,6 +344,11 @@
     });
   }
 
+  if (!souAdmin()) {
+    document.querySelector('#uPerfil option[value="admin"]')?.remove();
+    document.getElementById('uPerfil').value = 'operador';
+    togglePermEditor('novo');
+  }
   carregarUsuarios();
 </script>
 </body>

@@ -5,6 +5,8 @@
 const crypto  = require('crypto');
 const request = require('supertest');
 
+const TODAS_PERMISSOES = ['dashboard', 'impressoras', 'estoque', 'relatorios', 'usuarios', 'imprimir'];
+
 function assinarTokenAcoplamento(payload, secret = process.env.DOCKING_SECRET_MONITOR_IMPRESSORAS) {
     const b64 = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
     const header = b64({ alg: 'HS256', typ: 'JWT' });
@@ -13,12 +15,24 @@ function assinarTokenAcoplamento(payload, secret = process.env.DOCKING_SECRET_MO
     return `${header}.${body}.${sig}`;
 }
 
-// Entra via SSO e devolve a sessão gravada pela página ({ token, usuario, perfil, permissoes })
-async function entrarViaSSO(app, sub = 'admin.teste') {
+// O SSO cria login novo como operador (só 'dashboard'). Para os testes que precisam de
+// um admin, o usuário é cadastrado antes como admin, como a TI faz na tela de Usuários.
+// Quem já existe não é alterado.
+function cadastrarAdmin(sub) {
+    const { db } = require('../server');
+    return new Promise((resolve, reject) => db.run(
+        `INSERT OR IGNORE INTO usuarios (nome, usuario, senha_hash, perfil, permissoes) VALUES (?, ?, 'x', 'admin', ?)`,
+        [sub, sub, JSON.stringify(TODAS_PERMISSOES)], err => err ? reject(err) : resolve()));
+}
+
+// Entra via SSO e devolve a sessão gravada pela página ({ token, usuario, perfil, permissoes }).
+// { perfil: 'admin' } (padrão) cadastra antes como admin; { perfil: null } = SSO puro.
+async function entrarViaSSO(app, sub = 'admin.teste', { perfil = 'admin' } = {}) {
+    if (perfil === 'admin') await cadastrarAdmin(sub);
     const res = await request(app).get('/api/auth/sso').query({ token: assinarTokenAcoplamento({ sub }) });
     const m = /sessionStorage\.setItem\('ic_token', (.*)\);/.exec(res.text);
     if (res.status !== 200 || !m) throw new Error(`SSO falhou (${res.status}): ${res.text}`);
     return JSON.parse(JSON.parse(m[1]));
 }
 
-module.exports = { assinarTokenAcoplamento, entrarViaSSO };
+module.exports = { assinarTokenAcoplamento, entrarViaSSO, cadastrarAdmin };
