@@ -646,7 +646,7 @@
     eventos.forEach(e => {
       const data = e.data ? new Date(String(e.data).replace(' ', 'T')).toLocaleString('pt-BR') : '-';
       html += '<div class="swap-alert"><div><strong>' + escHTML(e.nome || 'Impressora') + '</strong>' +
-        '<small>' + (e.origem === 'manual' ? 'Registro real' : 'Detectado automaticamente') + ' | ' + escHTML(e.localizacao || e.ip || '-') + ' | ' + escHTML(e.modelo || '-') + ' | ' + data + '</small>' +
+        '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + escHTML(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + escHTML(e.localizacao || e.ip || '-') + ' | ' + escHTML(e.modelo || '-') + ' | ' + data + '</small>' +
         '<small>Suprimento: ' + escHTML(e.cor || '-') + ' | ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + escHTML(e.observacao) : '') + '</small></div>' +
         '<div class="swap-pill">' + (e.origem === 'manual' ? 'Real' : '+' + Number(e.diferenca || 0) + '%') + '</div></div>';
     });
@@ -976,7 +976,7 @@
         const data = e.data ? new Date(String(e.data).replace(' ', 'T')).toLocaleString('pt-BR') : '-';
         return '<div class="swap-alert"><div><strong>' + escHTML(e.nome || 'Impressora') + '</strong>' +
           '<small>' + escHTML(e.localizacao || e.ip || '-') + ' | ' + data + '</small>' +
-          '<small>' + (e.origem === 'manual' ? 'Registro real' : 'Detectado automaticamente') + ' | ' + escHTML(e.cor || '-') + ': ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + escHTML(e.observacao) : '') + '</small></div>' +
+          '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + escHTML(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + escHTML(e.cor || '-') + ': ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + escHTML(e.observacao) : '') + '</small></div>' +
           '<div class="swap-pill">' + (e.origem === 'manual' ? 'Real' : '+' + Number(e.diferenca || 0) + '%') + '</div></div>';
       }).join('') + '</div>';
     } else {

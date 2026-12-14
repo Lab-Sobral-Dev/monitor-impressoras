@@ -212,6 +212,19 @@ describe('GET /api/relatorios/trocas-toner', () => {
             observacao: 'Troca feita pela equipe'
         });
     });
+
+    it('grava como autor o usuário da sessão, ignorando o nome enviado no corpo', async () => {
+        const sessao = await entrarViaSSO(app, 'tecnico.troca');
+        const id = await criarImpressora({ ...IMP_VALIDA, nome: 'Printer Autor', ip: '192.168.1.46' });
+        const criado = await request(app)
+            .post('/api/relatorios/trocas-toner')
+            .set('Authorization', `Bearer ${sessao.token}`)
+            .send({ impressora_id: id, cor: 'Preto', percentual_anterior: 5, percentual_novo: 100, usuario: 'outra.pessoa' });
+        expect(criado.status).toBe(201);
+        const res = await request(app).get('/api/relatorios/trocas-toner?dias=7').set('Authorization', `Bearer ${sessao.token}`);
+        const manual = res.body.eventos.find(e => e.origem === 'manual' && e.nome === 'Printer Autor');
+        expect(manual.usuario).toBe('tecnico.troca');
+    });
 });
 
 describe('POST /api/impressoras', () => {

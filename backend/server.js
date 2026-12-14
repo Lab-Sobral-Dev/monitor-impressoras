@@ -1570,7 +1570,8 @@ app.post('/api/relatorios/trocas-toner', exigirPermissao('relatorios'), (req, re
     db.get('SELECT id FROM impressoras WHERE id = ?', [impId], (err, imp) => {
         if (err) return next(err);
         if (!imp) return res.status(404).json({ erro: 'Impressora não encontrada' });
-        const usuario = req.body.usuario || 'Administrador';
+        // Autor = quem está logado (o corpo da requisição não decide)
+        const usuario = req.adminUser.usuario;
         db.run(
             `INSERT INTO trocas_toner
              (impressora_id, cor, percentual_anterior, percentual_novo, observacao, usuario)
