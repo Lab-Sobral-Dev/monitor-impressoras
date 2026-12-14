@@ -459,6 +459,7 @@ const dbReady = new Promise(resolve => {
         )`);
         // Contagem real (job_pages.log do PRINTSRV) por impressora+trabalho. Ela pode chegar numa coleta
         // diferente da linha do page_log: fica guardada para casar nos dois sentidos.
+        db.run(`CREATE INDEX IF NOT EXISTS idx_impressoes_trabalho ON impressoes (impressora, job_id, registrado_em)`);
         db.run(`CREATE TABLE IF NOT EXISTS impressoes_contagem (
             impressora TEXT NOT NULL,
             job_id INTEGER NOT NULL,
@@ -756,12 +757,26 @@ function numeroOuNull(v) {
     return Number.isFinite(n) ? n : null;
 }
 
+const MESES_PAGE_LOG = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+
+// "[10/Dec/2026:15:00:00 +0000]" (%T do CUPS) -> "2026-12-10 15:00:00" em UTC, o mesmo
+// formato do datetime('now') do SQLite usado nas consultas. Inválida -> null.
+function dataDoPageLog(texto) {
+    const m = /^\[?(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})\]?$/.exec(String(texto || '').trim());
+    if (!m || !MESES_PAGE_LOG[m[2]]) return null;
+    const [, dia, mes, ano, h, min, seg, sinal, fh, fm] = m;
+    const offsetMin = (sinal === '-' ? -1 : 1) * (Number(fh) * 60 + Number(fm));
+    const ms = Date.UTC(Number(ano), MESES_PAGE_LOG[mes] - 1, Number(dia), Number(h), Number(min), Number(seg)) - offsetMin * 60000;
+    if (!Number.isFinite(ms)) return null;
+    return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
 function parsePageLogLine(linha) {
     // CUPS envolve a linha inteira em aspas quando o PageLogFormat é customizado.
     const semAspas = String(linha).replace(/^"|"$/g, '');
     const campos = semAspas.split('|');
     if (campos.length < 8) return null;
-    const [impressora, usuarioBruto, jobId, , pagina, copias, hostname, documento] = campos;
+    const [impressora, usuarioBruto, jobId, data, pagina, copias, hostname, documento] = campos;
     // O IPP moderno do Windows (Add-Printer -IppURL) manda "DOMINIO\usuario"; a porta antiga mandava só "usuario".
     const usuario = String(usuarioBruto || '').split('\\').pop();
     if (!impressora || !usuario) return null;
@@ -772,32 +787,68 @@ function parsePageLogLine(linha) {
         pagina: numeroOuNull(pagina),
         copias: numeroOuNull(copias),
         hostname,
-        documento
+        documento,
+        data: dataDoPageLog(data)
     };
+}
+
+// Falha de comunicação com o PRINTSRV: registrada uma vez por motivo (e de novo
+// quando o motivo muda); avisa quando volta. Sem isso, token errado ou PRINTSRV
+// fora deixavam a Auditoria parada sem nenhum sinal no log.
+const falhasLog = new Map(); // caminho -> motivo da última falha registrada
+
+function registrarResultadoLog(caminho, motivo) {
+    const anterior = falhasLog.get(caminho);
+    if (motivo) {
+        if (anterior !== motivo) console.error(`Coleta de impressões: PRINTSRV ${caminho} falhou (${motivo}). A Auditoria não recebe novas impressões até voltar.`);
+        falhasLog.set(caminho, motivo);
+    } else if (anterior) {
+        console.log(`Coleta de impressões: PRINTSRV ${caminho} voltou a responder (antes: ${anterior}).`);
+        falhasLog.delete(caminho);
+    }
 }
 
 function buscarLogRemoto(caminho, sinceLine) {
     return new Promise((resolve) => {
+        let terminou = false;
+        const fim = (dados, motivo) => {
+            if (terminou) return;
+            terminou = true;
+            const nome = caminho.endsWith('jobpages') ? 'job_pages.log' : 'page_log';
+            registrarResultadoLog(nome, motivo);
+            resolve(dados);
+        };
         const url = `${PAGELOG_API_URL}${caminho}?since_line=${sinceLine}`;
         const req = http.get(url, { headers: { 'X-API-Key': PAGELOG_API_TOKEN }, timeout: 5000 }, (res) => {
             let data = '';
             res.on('data', (chunk) => { data += chunk; });
             res.on('end', () => {
-                if (res.statusCode !== 200) return resolve(null);
-                try { resolve(JSON.parse(data)); } catch { resolve(null); }
+                if (res.statusCode !== 200) return fim(null, `HTTP ${res.statusCode}`);
+                try { fim(JSON.parse(data), null); } catch { fim(null, 'resposta não é JSON'); }
             });
         });
-        req.on('error', () => resolve(null));
-        req.on('timeout', () => req.destroy());
+        req.on('error', (e) => fim(null, e.code || e.message));
+        req.on('timeout', () => { fim(null, 'sem resposta em 5 s'); req.destroy(); });
     });
 }
 
+// Busca as linhas novas; se o arquivo tem menos linhas que o cursor (log zerado,
+// volume recriado), recomeça do início em vez de pular o que já está lá.
+async function buscarLinhasNovas(caminho, cursor) {
+    const r = await buscarLogRemoto(caminho, cursor);
+    if (r && typeof r.total_lines === 'number' && r.total_lines < cursor) {
+        console.warn(`Coleta de impressões: ${caminho} tem ${r.total_lines} linhas e o cursor estava em ${cursor} (log zerado no PRINTSRV); relendo do início.`);
+        return buscarLogRemoto(caminho, 0);
+    }
+    return r;
+}
+
 function buscarPageLog(sinceLine) {
-    return buscarLogRemoto('/api/pagelog', sinceLine);
+    return buscarLinhasNovas('/api/pagelog', sinceLine);
 }
 
 function buscarJobPages(sinceLine) {
-    return buscarLogRemoto('/api/jobpages', sinceLine);
+    return buscarLinhasNovas('/api/jobpages', sinceLine);
 }
 
 // Coleta a cada minuto: a busca é incremental (cursor), então é leve. A trava
@@ -815,6 +866,9 @@ async function coletarImpressoes() {
     }
 }
 
+// Cada linha é gravada de forma que reler a mesma linha não muda nada: se a coleta
+// cair antes de salvar o cursor, a próxima relê as mesmas linhas sem duplicar.
+// Impressão = impressora + trabalho + hora da impressão (o número do trabalho se repete com o tempo).
 async function coletarImpressoesAgora() {
 
     const cursor = await new Promise((resolve, reject) => {
@@ -830,19 +884,21 @@ async function coletarImpressoesAgora() {
     // job_pages.log (backend 'pagecount': documento ou SNMP) tem a contagem real de página/cópia.
     // O page_log nativo do CUPS, pra fila raw, grava o literal "total" no lugar do número de
     // página -- nunca conta de verdade. A contagem é guardada em impressoes_contagem e casa com
-    // a impressão por impressora+trabalho, chegue ela antes ou depois (coletas diferentes).
+    // a impressão por impressora+trabalho com até 1 dia de diferença, chegue ela antes ou depois.
     if (jobPages && Array.isArray(jobPages.lines)) {
         for (const linha of jobPages.lines) {
             const p = parsePageLogLine(linha);
             if (!p || p.jobId === null || p.pagina === null) continue;
             await executar(
-                `INSERT OR REPLACE INTO impressoes_contagem (impressora, job_id, paginas, copias) VALUES (?, ?, ?, ?)`,
-                [p.impressora, p.jobId, p.pagina, p.copias]);
-            // Impressão que já chegou numa coleta anterior (só as recentes: o número do trabalho se repete)
+                `INSERT OR REPLACE INTO impressoes_contagem (impressora, job_id, paginas, copias, registrado_em)
+                 VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))`,
+                [p.impressora, p.jobId, p.pagina, p.copias, p.data]);
+            // Impressão que já chegou numa coleta anterior
             await executar(
                 `UPDATE impressoes SET paginas = ?, copias = ?
-                 WHERE impressora = ? AND job_id = ? AND registrado_em >= datetime('now', '-2 days')`,
-                [p.pagina, p.copias, p.impressora, p.jobId]);
+                 WHERE impressora = ? AND job_id = ?
+                   AND registrado_em BETWEEN datetime(COALESCE(?, datetime('now')), '-1 day') AND datetime(COALESCE(?, datetime('now')), '+1 day')`,
+                [p.pagina, p.copias, p.impressora, p.jobId, p.data, p.data]);
         }
     }
 
@@ -852,18 +908,18 @@ async function coletarImpressoesAgora() {
             if (!p) continue;
             const real = p.jobId === null ? null : (await consultarTodos(
                 `SELECT paginas, copias FROM impressoes_contagem
-                 WHERE impressora = ? AND job_id = ? AND registrado_em >= datetime('now', '-2 days')`,
-                [p.impressora, p.jobId]))[0];
+                 WHERE impressora = ? AND job_id = ?
+                   AND registrado_em BETWEEN datetime(COALESCE(?, datetime('now')), '-1 day') AND datetime(COALESCE(?, datetime('now')), '+1 day')`,
+                [p.impressora, p.jobId, p.data, p.data]))[0];
             const paginas = real ? real.paginas : p.pagina;
             const copias = real ? real.copias : p.copias;
-            await new Promise((resolve, reject) => {
-                db.run(
-                    `INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, hostname_origem, documento)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                    [p.impressora, p.usuario, p.jobId, paginas, copias, p.hostname, p.documento],
-                    (err) => err ? reject(err) : resolve()
-                );
-            });
+            await executar(
+                `INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, hostname_origem, documento, registrado_em)
+                 SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now'))
+                 WHERE ? IS NULL OR NOT EXISTS (
+                     SELECT 1 FROM impressoes WHERE impressora = ? AND job_id IS ? AND registrado_em = ?)`,
+                [p.impressora, p.usuario, p.jobId, paginas, copias, p.hostname, p.documento, p.data,
+                 p.data, p.impressora, p.jobId, p.data]);
         }
     }
 
@@ -871,10 +927,8 @@ async function coletarImpressoesAgora() {
     const novoLastLineJobpages = (jobPages && typeof jobPages.total_lines === 'number') ? jobPages.total_lines : cursor.last_line_jobpages;
 
     if (novoLastLine !== cursor.last_line || novoLastLineJobpages !== cursor.last_line_jobpages) {
-        await new Promise((resolve, reject) => {
-            db.run('UPDATE impressoes_cursor SET last_line = ?, last_line_jobpages = ? WHERE id = 1',
-                [novoLastLine, novoLastLineJobpages], (err) => err ? reject(err) : resolve());
-        });
+        await executar('UPDATE impressoes_cursor SET last_line = ?, last_line_jobpages = ? WHERE id = 1',
+            [novoLastLine, novoLastLineJobpages]);
     }
 }
 
