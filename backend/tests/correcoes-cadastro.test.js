@@ -21,13 +21,9 @@ function novoBanco(linhas) {
     });
 }
 
-function corrigirELer(db) {
-    return new Promise((resolve, reject) => {
-        db.serialize(() => {
-            aplicarCorrecoesCadastro(db, silencioso);
-            db.all('SELECT id, ip, numero_serie FROM impressoras ORDER BY id', (err, rows) => err ? reject(err) : resolve(rows));
-        });
-    });
+async function corrigirELer(db) {
+    await aplicarCorrecoesCadastro(db, silencioso);
+    return consultar(db, 'SELECT id, ip, numero_serie FROM impressoras ORDER BY id');
 }
 
 function consultar(db, sql) {
@@ -99,5 +95,40 @@ describe('correções de cadastro na inicialização', () => {
         expect(await consultar(db, 'SELECT localizacao FROM impressoras WHERE id = 9')).toEqual([{ localizacao: 'Físico-Químico' }]);
         await corrigirELer(db);
         expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 1 }]);
+    });
+
+    test('a GX7010 do .210 cadastrada e depois excluída de propósito não volta', async () => {
+        const db = await novoBanco([]);
+        await consultar(db, "INSERT INTO impressoes_conteudo (ip_destino) VALUES ('192.86.221.210')");
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 1 }]);
+        await consultar(db, "DELETE FROM impressoras WHERE ip = '192.86.221.210'");
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 0 }]);
+    });
+
+    test('banco que já está corrigido (produção): a .210 excluída depois não volta', async () => {
+        // produção: a .210 já existia antes desta versão; a correção só é marcada como feita
+        const db = await novoBanco([[40, 'Físico-Químico', '192.86.221.210', 'Canon GX7010', 'KNDX02348']]);
+        await consultar(db, "INSERT INTO impressoes_conteudo (ip_destino) VALUES ('192.86.221.210')");
+        await corrigirELer(db);
+        await consultar(db, 'DELETE FROM impressoras WHERE id = 40');
+        await corrigirELer(db);
+        expect(await consultar(db, "SELECT COUNT(*) n FROM impressoras WHERE ip = '192.86.221.210'")).toEqual([{ n: 0 }]);
+    });
+
+    test('uma WF-C5810 cadastrada de novo no .92 depois da correção não é apagada', async () => {
+        const db = await novoBanco(PRODUCAO);
+        await corrigirELer(db);
+        await consultar(db, "INSERT INTO impressoras (id, nome, ip, modelo, numero_serie, localizacao) VALUES (50, 'Epson', '192.86.221.92', 'Epson WF-C5810', NULL, 'Físico-Químico')");
+        await corrigirELer(db);
+        expect(await consultar(db, 'SELECT id FROM impressoras WHERE id = 50')).toEqual([{ id: 50 }]);
+    });
+
+    test('registra cada correção concluída em correcoes_aplicadas', async () => {
+        const db = await novoBanco(PRODUCAO);
+        await corrigirELer(db);
+        const ids = (await consultar(db, 'SELECT id FROM correcoes_aplicadas ORDER BY id')).map(r => r.id);
+        expect(ids).toEqual(expect.arrayContaining(['2026-12-04-gx7010-99-210', '2026-12-04-wf-c5810-excluida']));
     });
 });

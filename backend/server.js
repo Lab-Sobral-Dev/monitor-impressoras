@@ -503,8 +503,8 @@ const dbReady = new Promise(resolve => {
             lida_em TEXT DEFAULT (datetime('now')),
             PRIMARY KEY (usuario, evento_id)
         )`);
-        aplicarCorrecoesCadastro(db);
-        db.run('SELECT 1', resolve);
+        // Correções de cadastro pendentes (cada uma roda uma vez só; ver lib/correcoes-cadastro.js)
+        db.run('SELECT 1', () => aplicarCorrecoesCadastro(db).then(resolve));
     });
 });
 
