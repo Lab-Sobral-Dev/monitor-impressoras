@@ -292,6 +292,18 @@ describe('alcance do PRINTSRV', () => {
         expect(await quedas()).toHaveLength(1);
     });
 
+    test('informa o tipo da falha da lista (para o log estruturado)', async () => {
+        statusLista = 503;
+        expect((await coletar()).falha).toEqual({ tipo: 'http', status: 503, motivo: 'HTTP 503' });
+        statusLista = 401;
+        expect((await coletar()).falha).toEqual({ tipo: 'http', status: 401, motivo: 'HTTP 401' });
+        const rede = await coletar({ fetchImpl: async () => { throw Object.assign(new Error('x'), { code: 'ECONNREFUSED' }); } });
+        expect(rede.falha).toEqual({ tipo: 'rede', motivo: 'ECONNREFUSED' });
+        const json = await coletar({ fetchImpl: async () => ({ status: 200, json: async () => JSON.parse('<html>') }) });
+        expect(json.falha).toEqual({ tipo: 'json', motivo: 'JSON inválido' });
+        expect(json.alcancavel).toBe(false);
+    });
+
     test('indeterminado (null) não fecha queda aberta', async () => {
         await lib.registrarAlcance({ executar, consultarTodos, alcancavel: false, agora: new Date() });
         await lib.registrarAlcance({ executar, consultarTodos, alcancavel: null, agora: new Date() });

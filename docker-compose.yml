@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        # Commit mostrado no GET /api/saude. Sem ele, "commit": null.
+        APP_COMMIT: ${APP_COMMIT:-}
     ports:
       - "127.0.0.1:3001:3000"
     volumes:

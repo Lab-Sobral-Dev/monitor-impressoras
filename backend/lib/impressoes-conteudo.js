@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { classificarFalha } = require('./log-coleta');
 
 const LIMITE_BYTES = 104857600;     // 100 MB por arquivo
 const TIMEOUT_ARQUIVO_MS = 30000;   // 30 s por arquivo
@@ -216,16 +217,22 @@ async function coletarConteudos({ executar, consultarTodos, baseUrl, token, dir,
         });
         if (res.status !== 200) {
             if (res.body && res.body.cancel) res.body.cancel().catch(() => {});
-            if (res.status >= 500) return { gravados: 0, falhas: 0, alcancavel: false };
-            // 404/401/403 etc.: o PRINTSRV respondeu, mas a rota não existe (parte 2 pendente) ou o token está errado.
-            // Não é queda: não abre período de indisponibilidade.
-            const motivo = `HTTP ${res.status} em /api/conteudos`;
-            avisarUmaVez(`lista:${motivo}`, `Coleta de conteúdo das impressões: ${motivo}; verifique a versão do PRINTSRV e o token.`);
-            return { gravados: 0, falhas: 0, alcancavel: null, motivo };
+            const falha = classificarFalha({ status: res.status });
+            if (res.status >= 500) return { gravados: 0, falhas: 0, alcancavel: false, falha };
+            // 404/401/403 etc.: o PRINTSRV respondeu, mas a rota não existe ou o token está errado.
+            // Não é queda: não abre período de indisponibilidade. Quem chama registra no log.
+            return { gravados: 0, falhas: 0, alcancavel: null, falha };
         }
-        itens = (await res.json()).itens || [];
-    } catch {
-        return { gravados: 0, falhas: 0, alcancavel: false };
+        let corpo;
+        try {
+            corpo = await res.json();
+        } catch (err) {
+            if (!(err instanceof SyntaxError)) throw err;
+            return { gravados: 0, falhas: 0, alcancavel: false, falha: classificarFalha({ jsonInvalido: true }) };
+        }
+        itens = (corpo && corpo.itens) || [];
+    } catch (err) {
+        return { gravados: 0, falhas: 0, alcancavel: false, falha: classificarFalha({ erro: err }) };
     }
 
     let gravados = 0;

@@ -12,6 +12,11 @@ COPY frontend /app/frontend
 
 RUN mkdir -p /data && chown node:node /data
 
+# Commit em execução, mostrado no GET /api/saude (o .git não entra na imagem):
+# APP_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
+ARG APP_COMMIT=
+ENV APP_COMMIT=$APP_COMMIT
+
 ENV DATABASE_PATH=/data/banco.db
 ENV PORT=3000
 

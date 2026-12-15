@@ -13,6 +13,7 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import captura_armazem  # noqa: E402
+import filas_cups  # noqa: E402
 
 API_TOKEN = os.environ.get("PAGELOG_API_TOKEN", "")
 PAGE_LOG_PATH = "/var/log/cups/page_log"
@@ -41,6 +42,7 @@ class Handler(BaseHTTPRequestHandler):
     # atributos de classe: os testes trocam
     captura_dir = CAPTURA_DIR
     cups_ok = staticmethod(captura_armazem.cups_ok)
+    listar_filas = staticmethod(filas_cups.ler_desativadas)
 
     def log_message(self, fmt, *args):
         pass  # silencia log de acesso no stdout do supervisor
@@ -85,6 +87,14 @@ class Handler(BaseHTTPRequestHandler):
             _serve_log(self, PAGE_LOG_PATH)
         elif parsed.path == "/api/jobpages":
             _serve_log(self, JOB_PAGES_LOG_PATH)
+        elif parsed.path == "/api/filas":
+            # Alerta do Zabbix: fila desativada acumula trabalhos sem aviso
+            try:
+                nomes = self.listar_filas()
+            except filas_cups.LpstatFalhou:
+                self._send_json(503, {"erro": "lpstat falhou"})
+                return
+            self._send_json(200, {"desativadas": nomes, "total_desativadas": len(nomes)})
         elif parsed.path == "/api/conteudos":
             if not self.cups_ok():
                 self._send_json(503, {"erro": "cups fora"})

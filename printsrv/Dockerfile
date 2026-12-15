@@ -35,7 +35,7 @@ RUN apt-get update && \
 COPY smb.conf /etc/samba/smb.conf
 COPY krb5.conf /etc/krb5.conf
 COPY supervisord.conf /etc/supervisor/conf.d/printserver.conf
-COPY pagelog_api.py /opt/pagelog_api.py
+COPY pagelog_api.py filas_cups.py /opt/
 COPY captura_*.py /opt/
 COPY --from=gpcl6 /usr/local/bin/gpcl6 /usr/local/bin/gpcl6
 COPY filas.sh filas.conf /opt/printsrv/

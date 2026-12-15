@@ -19,6 +19,8 @@ const {
 const { gerarPDF } = require('./lib/pdf');
 const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const { aplicarCorrecoesCadastro } = require('./lib/correcoes-cadastro');
+const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
+const { montarSaude } = require('./lib/saude');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
     consumoDiarioPorImpressora, paginasPorPeriodo, horasDoExpediente
@@ -362,6 +364,45 @@ const PAGELOG_API_TOKEN = process.env.PAGELOG_API_TOKEN;
 // Conteúdo das impressões baixado do PRINTSRV (ao lado do banco por padrão)
 const IMPRESSOES_DIR = process.env.IMPRESSOES_DIR || path.join(path.dirname(path.resolve(DB_PATH)), 'impressoes');
 
+// ── Saúde (GET /api/saude, monitoramento externo) ─────────────────────────────
+const INICIADO_EM = Date.now();
+let ultimaColetaSnmp = null;      // ms da última coleta SNMP concluída
+let ultimaColetaPrintsrv = null;  // ms da última leitura OK do page_log + job_pages
+
+function registrarColetaSnmp(em = Date.now()) { ultimaColetaSnmp = em; }
+
+// "2026-12-15 12:00:00" (datetime('now') do SQLite, UTC) ou ISO -> ms
+function msDoBanco(texto) {
+    if (!texto) return null;
+    const t = String(texto);
+    const ms = Date.parse(t.includes('T') ? t : `${t.replace(' ', 'T')}Z`);
+    return Number.isFinite(ms) ? ms : null;
+}
+
+// Commit em execução: APP_COMMIT (build do Docker; o .git não entra na imagem) ou o .git local.
+function lerCommit() {
+    const env = String(process.env.APP_COMMIT || '').trim();
+    if (/^[0-9a-f]{7,40}$/i.test(env)) return env.slice(0, 12);
+    try {
+        const git = path.join(__dirname, '..', '.git');
+        const head = fs.readFileSync(path.join(git, 'HEAD'), 'utf8').trim();
+        const ref = head.startsWith('ref: ') ? head.slice(5) : null;
+        let hash = ref ? null : head;
+        if (ref) {
+            const solto = path.join(git, ref);
+            if (fs.existsSync(solto)) hash = fs.readFileSync(solto, 'utf8').trim();
+            else {
+                const linha = fs.readFileSync(path.join(git, 'packed-refs'), 'utf8').split('\n').find(l => l.endsWith(` ${ref}`));
+                hash = linha ? linha.split(' ')[0] : null;
+            }
+        }
+        return /^[0-9a-f]{40}$/i.test(hash || '') ? hash.slice(0, 12) : null;
+    } catch {
+        return null;
+    }
+}
+const VERSAO_APP = { versao: require('./package.json').version, commit: lerCommit() };
+
 const dbReady = new Promise(resolve => {
     db.serialize(() => {
         db.run(`CREATE TABLE IF NOT EXISTS impressoras (
@@ -509,6 +550,11 @@ const dbReady = new Promise(resolve => {
     });
 });
 
+// Depois de reiniciar, a idade da coleta SNMP vem do histórico (até a próxima coleta).
+dbReady.then(() => db.get('SELECT MAX(registrado_em) AS em FROM historico_status', [], (err, row) => {
+    if (!err && ultimaColetaSnmp === null) ultimaColetaSnmp = msDoBanco(row && row.em);
+}));
+
 // ── Middleware stack (ordem: helmet → cors → rate limit → body → static) ─────
 // useDefaults:false evita que o Helmet readicione upgrade-insecure-requests
 // (sistema interno HTTP — sem TLS)
@@ -569,6 +615,37 @@ const limiterDescoberta = rateLimit({
     legacyHeaders: false
 });
 
+// Saúde para monitoramento externo (Muse): sem login, sem dados sensíveis, sem cache.
+// Antes do limitador global para o polling não gastar a cota de quem usa o sistema
+// atrás do mesmo IP (proxy); tem o próprio limite.
+const limiterSaude = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+app.get('/api/saude', limiterSaude, (req, res) => {
+    db.get('SELECT 1 AS ok', [], (err) => {
+        const falhaPrintsrv = registroColeta.falhaAtual('printsrv', 'page_log')
+            || registroColeta.falhaAtual('printsrv', 'job_pages');
+        const corpo = montarSaude({
+            bancoOk: !err,
+            agora: Date.now(),
+            iniciadoEm: INICIADO_EM,
+            versao: VERSAO_APP,
+            snmp: { ultimaEm: ultimaColetaSnmp },
+            printsrv: {
+                configurada: Boolean(PAGELOG_API_URL && PAGELOG_API_TOKEN),
+                ultimaEm: ultimaColetaPrintsrv,
+                falha: falhaPrintsrv,
+            },
+        });
+        res.set('Cache-Control', 'no-store');
+        res.status(err ? 503 : 200).json(corpo);
+    });
+});
+
 app.use(limiterGlobal);
 app.use(express.json({ limit: '100kb' }));
 
@@ -604,7 +681,8 @@ app.use(express.static(publicDir, { setHeaders: res => res.setHeader('Cache-Cont
 
 async function coletarHistorico() {
     db.all("SELECT id, ip, comunidade, numero_serie FROM impressoras WHERE conexao <> 'usb'", [], async (err, rows) => {
-        if (err || !rows.length) return;
+        if (err) return;
+        if (!rows.length) { registrarColetaSnmp(); return; }
         const agora = new Date().toISOString();
         for (const imp of rows) {
             const [snmpData, paginas] = await Promise.all([
@@ -628,6 +706,7 @@ async function coletarHistorico() {
                     [imp.id, paginas, agora]);
             }
         }
+        registrarColetaSnmp();
         await atualizarLeiturasParadas();
     });
 }
@@ -656,6 +735,8 @@ async function coletarConteudosEAlcance() {
     coletandoConteudos = true;
     try {
         const r = await coletarConteudos({ executar, consultarTodos, baseUrl: PAGELOG_API_URL, token: PAGELOG_API_TOKEN, dir: IMPRESSOES_DIR });
+        if (r.falha) registroColeta.falhou('printsrv', 'conteudos', r.falha);
+        else registroColeta.funcionou('printsrv', 'conteudos');
         await registrarAlcance({ executar, consultarTodos, alcancavel: r.alcancavel, agora: new Date() });
     } catch (err) {
         console.error('Coleta de conteúdo das impressões:', err.message);
@@ -792,21 +873,10 @@ function parsePageLogLine(linha) {
     };
 }
 
-// Falha de comunicação com o PRINTSRV: registrada uma vez por motivo (e de novo
-// quando o motivo muda); avisa quando volta. Sem isso, token errado ou PRINTSRV
-// fora deixavam a Auditoria parada sem nenhum sinal no log.
-const falhasLog = new Map(); // caminho -> motivo da última falha registrada
-
-function registrarResultadoLog(caminho, motivo) {
-    const anterior = falhasLog.get(caminho);
-    if (motivo) {
-        if (anterior !== motivo) console.error(`Coleta de impressões: PRINTSRV ${caminho} falhou (${motivo}). A Auditoria não recebe novas impressões até voltar.`);
-        falhasLog.set(caminho, motivo);
-    } else if (anterior) {
-        console.log(`Coleta de impressões: PRINTSRV ${caminho} voltou a responder (antes: ${anterior}).`);
-        falhasLog.delete(caminho);
-    }
-}
+// Falhas de coleta (PRINTSRV) em JSON: uma linha por motivo e outra quando volta
+// (lib/log-coleta.js). Sem isso, token errado ou PRINTSRV fora deixavam a
+// Auditoria parada sem nenhum sinal no log.
+const registroColeta = criarRegistroDeColeta();
 
 function buscarLogRemoto(caminho, sinceLine) {
     return new Promise((resolve) => {
@@ -814,8 +884,9 @@ function buscarLogRemoto(caminho, sinceLine) {
         const fim = (dados, motivo) => {
             if (terminou) return;
             terminou = true;
-            const nome = caminho.endsWith('jobpages') ? 'job_pages.log' : 'page_log';
-            registrarResultadoLog(nome, motivo);
+            const recurso = caminho.endsWith('jobpages') ? 'job_pages' : 'page_log';
+            if (motivo) registroColeta.falhou('printsrv', recurso, classificarFalha(motivo));
+            else registroColeta.funcionou('printsrv', recurso);
             resolve(dados);
         };
         const url = `${PAGELOG_API_URL}${caminho}?since_line=${sinceLine}`;
@@ -823,12 +894,12 @@ function buscarLogRemoto(caminho, sinceLine) {
             let data = '';
             res.on('data', (chunk) => { data += chunk; });
             res.on('end', () => {
-                if (res.statusCode !== 200) return fim(null, `HTTP ${res.statusCode}`);
-                try { fim(JSON.parse(data), null); } catch { fim(null, 'resposta não é JSON'); }
+                if (res.statusCode !== 200) return fim(null, { status: res.statusCode });
+                try { fim(JSON.parse(data), null); } catch { fim(null, { jsonInvalido: true }); }
             });
         });
-        req.on('error', (e) => fim(null, e.code || e.message));
-        req.on('timeout', () => { fim(null, 'sem resposta em 5 s'); req.destroy(); });
+        req.on('error', (e) => fim(null, { erro: e }));
+        req.on('timeout', () => { fim(null, { timeout: true }); req.destroy(); });
     });
 }
 
@@ -922,6 +993,8 @@ async function coletarImpressoesAgora() {
                  p.data, p.impressora, p.jobId, p.data]);
         }
     }
+
+    if (pageLog && jobPages) ultimaColetaPrintsrv = Date.now();
 
     const novoLastLine = (pageLog && typeof pageLog.total_lines === 'number') ? pageLog.total_lines : cursor.last_line;
     const novoLastLineJobpages = (jobPages && typeof jobPages.total_lines === 'number') ? jobPages.total_lines : cursor.last_line_jobpages;
@@ -1941,7 +2014,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ erro: 'Erro interno do servidor' });
 });
 
-module.exports = { app, db, dbReady, exigirVerImpressoes, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
+module.exports = { app, db, dbReady, saude: { registrarColetaSnmp }, exigirVerImpressoes, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
     detectarLeituraParada, atualizarLeiturasParadas, limparCacheNotificacoes, limparHistoricoAntigo, horasDoExpediente, preverFimDosSuprimentos, previsaoAindaValida, modeloDeEstoque };
 
 // ── Inicialização e graceful shutdown (apenas quando executado diretamente) ────

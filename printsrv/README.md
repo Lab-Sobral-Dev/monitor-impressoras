@@ -10,6 +10,8 @@ Código do servidor de impressão PRINTSRV (container Docker em 192.86.221.216, 
 - `smb.conf` - configuração do Samba.
 - `krb5.conf` - configuração do Kerberos.
 - `pagelog_api.py` - API de log de páginas (autenticada por `PAGELOG_API_TOKEN`).
+  `GET /api/filas` lista as filas desativadas (`lpstat -p`, `filas_cups.py`) para o alerta do Zabbix
+  (`zabbix/configurar_alerta_filas.py`; ver `docs/monitoramento-externo.md`).
 - `backend-pagecount.py` - backend CUPS que conta páginas.
 - `backend-captura.py` - backend CUPS `captura`: copia o documento para `novos/` e repassa à impressora (ipp/ipps/socket).
 - `captura_armazem.py` - leitura do armazém de capturas (`prontos/`) usada pela API.

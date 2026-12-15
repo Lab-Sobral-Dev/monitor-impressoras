@@ -60,14 +60,14 @@ function zerarCursor() {
     });
 }
 
-let coletarImpressoes, db, dbReady;
+let coletarImpressoes, db, dbReady, app;
 
 beforeAll(async () => {
     await startMockPagelogApi();
     process.env.PAGELOG_API_URL = `http://127.0.0.1:${mockPort}`;
     process.env.PAGELOG_API_TOKEN = TOKEN;
     jest.resetModules();
-    ({ coletarImpressoes, db, dbReady } = require('../server'));
+    ({ coletarImpressoes, db, dbReady, app } = require('../server'));
     await dbReady;
 });
 
@@ -252,6 +252,28 @@ describe('coletarImpressoes', () => {
         expect(await runQuery('SELECT paginas FROM impressoes')).toEqual([{ paginas: 6 }]);
     });
 
+    it('/api/saude mostra a idade da última coleta do PRINTSRV e a falha em andamento', async () => {
+        const request = require('supertest');
+        const erro = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const info = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            await coletarImpressoes();
+            let s = (await request(app).get('/api/saude')).body.coletas.printsrv;
+            expect(s).toMatchObject({ configurada: true, atrasada: false, falha: null });
+            expect(s.idade_s).toBeLessThan(5);
+            forcarStatus = 503;
+            await coletarImpressoes();
+            s = (await request(app).get('/api/saude')).body.coletas.printsrv;
+            expect(s.falha).toMatchObject({ tipo: 'http' });
+            expect(JSON.stringify(s)).not.toMatch(/127\.0\.0\.1|503/);
+            forcarStatus = null;
+            await coletarImpressoes();
+        } finally {
+            erro.mockRestore();
+            info.mockRestore();
+        }
+    });
+
     it('PRINTSRV com erro: registra uma vez só e avisa quando volta', async () => {
         const erro = jest.spyOn(console, 'error').mockImplementation(() => {});
         const info = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -259,13 +281,14 @@ describe('coletarImpressoes', () => {
             forcarStatus = 401;
             await coletarImpressoes();
             await coletarImpressoes();
-            const avisos = erro.mock.calls.map(c => c.join(' ')).filter(m => m.includes('page_log'));
+            const json = chamadas => chamadas.map(c => { try { return JSON.parse(c[0]); } catch { return null; } }).filter(Boolean);
+            const avisos = json(erro.mock.calls).filter(l => l.recurso === 'page_log');
             expect(avisos).toHaveLength(1);
-            expect(avisos[0]).toContain('401');
+            expect(avisos[0]).toMatchObject({ nivel: 'erro', evento: 'coleta_falhou', fonte: 'printsrv', tipo: 'http', status: 401 });
             forcarStatus = null;
             pageLogLines = ['"rh|ana|87|[11/Dec/2026:10:00:00 +0000]|total|1|LABRH01|a.pdf"'];
             await coletarImpressoes();
-            expect(info.mock.calls.map(c => c.join(' ')).some(m => m.includes('page_log') && m.includes('voltou'))).toBe(true);
+            expect(json(info.mock.calls).some(l => l.recurso === 'page_log' && l.evento === 'coleta_recuperada' && l.falhas === 2)).toBe(true);
             expect(await runQuery('SELECT COUNT(*) n FROM impressoes')).toEqual([{ n: 1 }]);
         } finally {
             erro.mockRestore();
