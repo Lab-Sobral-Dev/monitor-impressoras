@@ -125,8 +125,8 @@ Describe 'Import-PrintsrvMapa' {
         [System.IO.File]::WriteAllText($f, "1.2.3.4;abc;http://x/y`r`n")
         { Import-PrintsrvMapa -Caminho $f } | Should Throw
     }
-    It 'le o mapa real com 13 impressoras' {
-        $mapaReal.Count | Should Be 13
+    It 'le o mapa real com 14 impressoras' {
+        $mapaReal.Count | Should Be 14
         $mapaReal['192.86.221.20'].Direta | Should Be ''
     }
 }
@@ -1143,9 +1143,9 @@ Describe 'Import-PrintsrvMapa (modo e drivers)' {
         [System.IO.File]::WriteAllText($f, "ip;fila;direta;modo;drivers`n192.86.221.13;rh;;driverx;`n")
         { Import-PrintsrvMapa -Caminho $f } | Should Throw
     }
-    It 'mapa real: Validacao fica ipp e as outras 12 em modo driver com drivers' {
+    It 'mapa real: Validacao fica ipp e as outras 13 em modo driver com drivers' {
         $mapaModoReal['192.86.221.177'] | Should Be 'ipp'
-        @($mapaModoReal.Values | Where-Object { $_ -eq 'driver' }).Count | Should Be 12
+        @($mapaModoReal.Values | Where-Object { $_ -eq 'driver' }).Count | Should Be 13
         foreach ($k in $mapaReal.Keys) { if ($k -ne '192.86.221.177') { @($mapaReal[$k].Drivers).Count | Should BeGreaterThan 0 } }
     }
 }
