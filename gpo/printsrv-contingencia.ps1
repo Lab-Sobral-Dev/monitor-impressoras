@@ -296,6 +296,13 @@ foreach ($i in $alvos) {
     }
 }
 
+# HP Universal colorido (6a coluna 'cor' no mapa): pela porta do PRINTSRV o driver sairia preto e branco.
+try {
+    $corHp = Invoke-GarantirCorHpUpd -Mapa $mapa -Impressoras @(Get-Printer -ErrorAction Stop)
+    foreach ($n in $corHp.Corrigidas) { Write-Evento 204 "$n : driver HP Universal marcado como colorido (sem isso sai preto e branco pelo PRINTSRV)." }
+    foreach ($e in $corHp.Erros) { Write-Evento 290 "HP Universal nao marcado como colorido: $e" 'Warning' }
+} catch { Write-Log "aviso: conferencia de cor do HP Universal nao feita: $_" }
+
 $novo.Pendentes = @($pendentesAgora)
 $novo.Contadores = $contadores
 try { Save-EstadoContingencia -Caminho $EstadoArq -Estado $novo }

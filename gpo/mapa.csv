@@ -10,6 +10,6 @@ ip;fila;direta;modo;drivers
 192.86.221.13;rh;http://192.86.221.13:631/ipp/print;driver;Canon GX7000 series
 192.86.221.8;recepcao;;driver;EPSON WF-C5790 Series|EPSON Universal Print Driver
 192.86.221.99;qualidade;http://192.86.221.99:631/ipp/print;driver;Canon Generic Plus UFR II V240|Canon Generic Plus UFR II V300
-192.86.221.114;qualidade-hp;http://192.86.221.114:631/ipp/print;driver;HP Universal Printing PCL 6
+192.86.221.114;qualidade-hp;http://192.86.221.114:631/ipp/print;driver;HP Universal Printing PCL 6;cor
 192.86.221.130;ti-marketing;http://192.86.221.130:631/ipp/print;driver;Canon Generic Plus UFR II V240|Canon Generic Plus UFR II V300
 192.86.221.177;validacao;http://192.86.221.177:631/ipp/print;ipp;

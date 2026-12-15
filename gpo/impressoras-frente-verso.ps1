@@ -118,6 +118,15 @@ foreach ($f in $fazer) {
     Say "  criada: '$($f.Nome)' -> $($f.Url)"
 }
 
+# HP Universal colorido (6a coluna 'cor' no mapa): pela porta do PRINTSRV o driver sairia preto e branco.
+if (-not $Simular) {
+    try {
+        $corHp = Invoke-GarantirCorHpUpd -Mapa $mapa -Impressoras @(Get-Printer -ErrorAction Stop)
+        foreach ($n in $corHp.Corrigidas) { Say "  '$n': driver HP Universal marcado como colorido" }
+        foreach ($e in $corHp.Erros) { Say "  AVISO: HP Universal nao marcado como colorido: $e" }
+    } catch { Say "  AVISO: conferencia de cor do HP Universal nao feita: $_" }
+}
+
 Say ''
 Say 'Impressoras Frente e Verso neste PC:'
 Get-Printer | Where-Object { (Get-UrlDaImpressora $_) -like "*$SUFIXO_FILA" -or ([string]$_.Name).EndsWith($SUFIXO_NOME, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {

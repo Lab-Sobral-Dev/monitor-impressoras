@@ -9,6 +9,8 @@ function Import-PrintsrvMapa {
     # Cabecalho 'ip;fila;direta' (antigo: modo ipp) ou 'ip;fila;direta;modo;drivers'.
     #  modo: 'ipp' (IPP Class Driver na fila <fila>) ou 'driver' (driver original na fila <fila>-driver).
     #  drivers: nomes de driver original aceitos para a impressora, separados por '|'.
+    #  6a coluna (opcional, sem cabecalho, ignorada por versoes antigas): opcoes separadas por espaco.
+    #   'cor': o equipamento e colorido e o driver HP Universal precisa ser avisado (Invoke-GarantirCorHpUpd).
     param([Parameter(Mandatory)][string]$Caminho)
     $linhas = @(Get-Content -LiteralPath $Caminho -Encoding UTF8 | Where-Object { $_.Trim() -ne '' })
     $cab = if ($linhas.Count) { $linhas[0].Trim().TrimStart([char]0xFEFF) } else { '' }
@@ -26,7 +28,13 @@ function Import-PrintsrvMapa {
         if ($modo -ne 'ipp' -and $modo -ne 'driver') { throw "mapa invalido: modo '$modo' em $ip ($Caminho)" }
         $drivers = @()
         if ($c.Count -gt 4) { $drivers = @($c[4].Split('|') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }) }
-        $mapa[$ip] = @{ Fila = $fila; Direta = $direta; Modo = $modo; Drivers = $drivers }
+        $cor = $false
+        if ($c.Count -gt 5) {
+            foreach ($o in @($c[5].Trim().ToLowerInvariant().Split(' ') | Where-Object { $_ -ne '' })) {
+                if ($o -eq 'cor') { $cor = $true } else { throw "mapa invalido: opcao '$o' em $ip ($Caminho)" }
+            }
+        }
+        $mapa[$ip] = @{ Fila = $fila; Direta = $direta; Modo = $modo; Drivers = $drivers; Cor = $cor }
     }
     return $mapa
 }
@@ -1007,4 +1015,119 @@ function Get-EnderecoDaPorta {
     return $r
 }
 
-Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal, Invoke-ParaDriver, Get-AlvosContingencia, Get-PlanoSetor -Variable PRINTSRV_BASE, MONITORES_FABRICANTE, PORTA_CONTINGENCIA
+# --- HP Universal Printing PCL 6 colorido ------------------------------------------------------------
+# Numa porta do PRINTSRV o HP Universal nao consegue perguntar ao equipamento o que ele e (autoconfiguracao)
+# e o trata como monocromatico: tudo sai preto e branco (PJL GRAYSCALE=BLACKONLY). Para as impressoras com
+# 'cor' na 6a coluna do mapa, grava nos dados do driver que o equipamento e colorido (o mesmo que a
+# autoconfiguracao grava quando a impressora e instalada direto no IP). Testado em 15/12/2026 (HP E57540, .114).
+$DRIVER_HP_UPD = 'HP Universal Printing'
+$CHAVE_DADOS_DRIVER = 'PrinterDriverData'
+
+function Get-FilasColoridas {
+    param([hashtable]$Mapa)
+    return @(foreach ($ip in $Mapa.Keys) { if ($Mapa[$ip].Cor) { @{ Ip = [string]$ip; Fila = [string]$Mapa[$ip].Fila } } })
+}
+
+function Test-PrecisaCorHpUpd {
+    # Driver HP Universal numa fila do PRINTSRV de impressora colorida (normal, -driver ou -frente-verso)
+    # ou na porta de contingencia direta dela.
+    param([string]$Driver, [string]$Porta, [array]$Coloridas)
+    if (-not $Driver -or -not $Driver.StartsWith($DRIVER_HP_UPD, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    foreach ($c in @($Coloridas)) {
+        if (-not $c.Fila) { continue }
+        $f = [regex]::Escape([string]$c.Fila)
+        if ($Porta -match ('^https?://[^/]+/printers/' + $f + '(-driver|-frente-verso)?$')) { return $true }
+        if ($c.Ip -and $Porta -ieq ($PORTA_CONTINGENCIA + $c.Ip)) { return $true }
+    }
+    return $false
+}
+
+function Initialize-SpoolDados {
+    if ('PrintsrvSpoolDados' -as [type]) { return }
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PrintsrvSpoolDados {
+    [StructLayout(LayoutKind.Sequential)]
+    struct PRINTER_DEFAULTS { public IntPtr pDatatype; public IntPtr pDevMode; public int DesiredAccess; }
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool OpenPrinter(string nome, out IntPtr h, ref PRINTER_DEFAULTS d);
+    [DllImport("winspool.drv", SetLastError = true)]
+    static extern bool ClosePrinter(IntPtr h);
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode)]
+    static extern int GetPrinterDataEx(IntPtr h, string chave, string valor, out int tipo, byte[] dados, int tamanho, out int preciso);
+    [DllImport("winspool.drv", CharSet = CharSet.Unicode)]
+    static extern int SetPrinterDataEx(IntPtr h, string chave, string valor, int tipo, byte[] dados, int tamanho);
+    static IntPtr Abrir(string nome, int acesso) {
+        PRINTER_DEFAULTS d = new PRINTER_DEFAULTS(); d.DesiredAccess = acesso;
+        IntPtr h;
+        if (!OpenPrinter(nome, out h, ref d)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return h;
+    }
+    public static byte[] Ler(string nome, string chave, string valor) {
+        IntPtr h = Abrir(nome, 0x8);
+        try {
+            int tipo, preciso;
+            byte[] dados = new byte[256];
+            int r = GetPrinterDataEx(h, chave, valor, out tipo, dados, dados.Length, out preciso);
+            if (r == 234) { dados = new byte[preciso]; r = GetPrinterDataEx(h, chave, valor, out tipo, dados, dados.Length, out preciso); }
+            if (r == 2) return null;
+            if (r != 0) throw new System.ComponentModel.Win32Exception(r);
+            byte[] saida = new byte[preciso]; Array.Copy(dados, saida, preciso); return saida;
+        } finally { ClosePrinter(h); }
+    }
+    public static void Gravar(string nome, string chave, string valor, int tipo, byte[] dados) {
+        IntPtr h = Abrir(nome, 0x000F000C);
+        try {
+            int r = SetPrinterDataEx(h, chave, valor, tipo, dados, dados.Length);
+            if (r != 0) throw new System.ComponentModel.Win32Exception(r);
+        } finally { ClosePrinter(h); }
+    }
+}
+"@
+}
+
+function Get-DadoDoDriver {
+    # Bytes do valor em PrinterDriverData da impressora (pelo spooler); $null se nao existe.
+    param([string]$Nome, [string]$Valor)
+    Initialize-SpoolDados
+    return ,([PrintsrvSpoolDados]::Ler($Nome, $CHAVE_DADOS_DRIVER, $Valor))
+}
+
+function Set-DadoDoDriver {
+    # Grava pelo spooler (SetPrinterDataEx): vale sem reiniciar o spooler. Tipo 3 = REG_BINARY, 4 = REG_DWORD.
+    param([string]$Nome, [string]$Valor, [int]$Tipo, [byte[]]$Dados)
+    Initialize-SpoolDados
+    [PrintsrvSpoolDados]::Gravar($Nome, $CHAVE_DADOS_DRIVER, $Valor, $Tipo, $Dados)
+}
+
+function Invoke-GarantirCorHpUpd {
+    # Marca como colorido o HP Universal das impressoras que precisam (Test-PrecisaCorHpUpd) e ainda nao estao.
+    # Devolve @{ Corrigidas = nomes; Erros = 'nome: erro' }. Nao mexe em mais nada da impressora.
+    param([hashtable]$Mapa, [array]$Impressoras)
+    $r = @{ Corrigidas = @(); Erros = @() }
+    $coloridas = @(Get-FilasColoridas -Mapa $Mapa)
+    if ($coloridas.Count -eq 0) { return $r }
+    $um = [byte[]](1, 0, 0, 0)
+    foreach ($p in @($Impressoras)) {
+        if (-not $p -or -not (Test-PrecisaCorHpUpd -Driver ([string]$p.DriverName) -Porta ([string]$p.PortName) -Coloridas $coloridas)) { continue }
+        $nome = [string]$p.Name
+        try {
+            $falta = $false
+            foreach ($v in 'MystIsColorDevice', 'MystBIDIIsColorDevice', 'printColor') {
+                $atual = Get-DadoDoDriver -Nome $nome -Valor $v
+                if (-not $atual -or $atual.Length -lt 1 -or $atual[0] -ne 1) { $falta = $true }
+            }
+            if (-not $falta) { continue }
+            Set-DadoDoDriver -Nome $nome -Valor 'MystIsColorDevice' -Tipo 4 -Dados $um
+            Set-DadoDoDriver -Nome $nome -Valor 'MystBIDIIsColorDevice' -Tipo 4 -Dados $um
+            Set-DadoDoDriver -Nome $nome -Valor 'printColor' -Tipo 3 -Dados ([byte[]](1))
+            $r.Corrigidas += $nome
+        } catch {
+            $r.Erros += "${nome}: $_"
+        }
+    }
+    return $r
+}
+
+Export-ModuleMember -Function Import-PrintsrvMapa, Get-DecisaoImpressora, Resolve-HostIPv4, Merge-Backup, Test-PodeMexer, Get-NomeDoDevice, Test-DeviceEhImpressora, Format-LinhaRelatorio, Invoke-RecriarImpressora, Invoke-TrocaComVolta, Get-CaminhoWindowsUsuario, Get-SidsComPadrao, Set-PadraoDosSids, Get-QtdTrabalhos, Get-QtdTrabalhosNoPc, Test-TrabalhoNoPc, Test-PortaPodeSerGerenciada, Invoke-DesfazerImpressora, Get-PassoContingencia, Read-EstadoContingencia, Save-EstadoContingencia, Test-PortaTcp, Test-PodeTentarDeNovo, Test-DeveAvisarSemCaptura, Write-LogRotativo, Test-BackupDesfazivel, Test-RestamNoPrintsrv, Get-ImpressorasARecuperar, Invoke-RecuperarDoBackup, Read-BackupPrintsrv, Get-HostPortaDaUrl, Wait-FilaVazia, Get-MotivoAdiarTrocar, Read-EstadoTrocar, Save-EstadoTrocar, Get-AclResumo, Test-AclEndurecida, Test-ImpressoraFax, ConvertFrom-EnderecoMfnp, Test-MacIgual, Get-RegistroPorta, Get-MacNoIp, Get-IpWsdDaImpressora, Get-EnderecoDaPorta, Get-CandidatosMac, Test-MacNosCandidatos, Get-DispositivosWsd, Test-PortaIppModerna, Get-UrlIppModerno, Get-PortaLogica, Test-IppModernoDisponivel, Test-DeveAtualizarParaModerno, Test-ImpressoraComoAlvo, Invoke-AtualizarParaModerno, Get-PortaIppModernaDaUrl, Get-ImpressoraOrfaDaFila, Invoke-AdotarOrfa, Get-OrfasDuplicadas, Remove-ImpressoraConfirmada, Get-DriverOriginal, Invoke-ParaDriver, Get-AlvosContingencia, Get-PlanoSetor, Get-FilasColoridas, Test-PrecisaCorHpUpd, Get-DadoDoDriver, Set-DadoDoDriver, Invoke-GarantirCorHpUpd -Variable PRINTSRV_BASE, MONITORES_FABRICANTE, PORTA_CONTINGENCIA

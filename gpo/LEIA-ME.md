@@ -114,6 +114,7 @@ A tarefa testa a porta 631 do PRINTSRV. Com **2 falhas seguidas** (cerca de 5 a 
 | 201 | Troca/desfazer adiado (fila com trabalhos, Windows não removeu, PRINTSRV fora ou contingência ativa) |
 | 290 | Erro ou aviso: falha, impressora ausente, recriada a partir do backup, trabalhos cancelados, impressora direta, pasta sem proteção |
 | 203 | Impressora trocada para o driver original na fila `<fila>-driver` |
+| 204 | Driver HP Universal marcado como colorido (impressora com `cor` no mapa) |
 | 300 | Impressora desfeita (voltou ao driver e porta antigos) |
 | 400 | Contingência: impressora apontada direto para o equipamento |
 | 401 | Impressora devolvida ao PRINTSRV |
@@ -149,5 +150,11 @@ porta 9100 da impressora e conta as páginas (usuário, PC e páginas continuam 
   mesmo driver; quando o PRINTSRV volta, para a fila `-driver`. O nome da porta é o que marca a contingência.
 - **Como voltar ao IPP:** trocar `driver` por `ipp` no `mapa.csv` da impressora; a troca horária leva de volta para
   a fila normal (ou a `-frente-verso`), com o IPP Class (ação `para-ipp`).
+- **HP Universal colorido (6ª coluna `cor`):** pela porta do PRINTSRV o HP Universal Printing PCL 6 não consegue
+  perguntar ao equipamento o que ele é e o trata como monocromático (tudo sai preto e branco). Com `cor` na 6ª coluna
+  do mapa (ex.: a HP E57540 da Qualidade, .114), a troca horária, a contingência e o `impressoras-frente-verso.ps1`
+  gravam nos dados do driver dessa impressora que ela é colorida (`MystIsColorDevice`, `MystBIDIIsColorDevice`,
+  `printColor`), pelo spooler, sem reiniciá-lo (evento 204). Só vale para o driver HP Universal nas filas dessa
+  impressora; as outras não são tocadas. A coluna é opcional e versões antigas do script a ignoram.
 - **Scripts manuais:** `impressoras-frente-verso.ps1` e `manutencao-impressoras.ps1` seguem o modo do mapa e criam
   com o driver original na fila `-driver`; sem o driver instalado, avisam e não criam.
