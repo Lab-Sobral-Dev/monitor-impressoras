@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import sys
+import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -20,7 +22,34 @@ PAGE_LOG_PATH = "/var/log/cups/page_log"
 JOB_PAGES_LOG_PATH = "/var/log/cups/job_pages.log"
 PORT = 8631
 CAPTURA_DIR = os.environ.get("CAPTURA_DIR", "/var/spool/captura")
+TOKEN_MINIMO = 32
+TOKEN_DE_EXEMPLO = "troque-por-um-token-longo"  # o do .env.example
 _ROTA_CONTEUDO = re.compile(r"^/api/conteudos/([^/]+)(?:/([^/]+))?$")
+
+
+def motivo_token_recusado(token):
+    """Por que o token não serve, ou None. O motivo nunca mostra o token."""
+    token = (token or "").strip()
+    if not token:
+        return "não definido"
+    if token == TOKEN_DE_EXEMPLO:
+        return "é o valor de exemplo do .env.example"
+    if len(token) < TOKEN_MINIMO:
+        return f"curto demais (mínimo de {TOKEN_MINIMO} caracteres)"
+    if len(set(token)) < 8:
+        return "repetitivo demais"
+    return None
+
+
+_trava_log = threading.Lock()
+
+
+def registrar(evento, **dados):
+    """Uma linha JSON por evento no stdout (docker logs). Nunca passar token aqui."""
+    linha = json.dumps({"evento": evento, **dados,
+                        "em": datetime.now(timezone.utc).isoformat(timespec="seconds")}, ensure_ascii=False)
+    with _trava_log:
+        print(linha, flush=True)
 
 
 def _serve_log(handler, path):
@@ -55,9 +84,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _registrar(self, evento, status):
+        # Só o caminho, cortado: a query pode trazer qualquer coisa
+        registrar(evento, metodo=self.command, caminho=urlparse(self.path).path[:200],
+                  status=status, origem=self.client_address[0])
+
     def _autorizado(self):
+        if motivo_token_recusado(API_TOKEN):
+            self._send_json(503, {"erro": "token do servidor não configurado"})
+            return False
         recebido = (self.headers.get("X-API-Key") or "").encode("utf-8")
-        if not API_TOKEN or not hmac.compare_digest(recebido, API_TOKEN.encode("utf-8")):
+        if not hmac.compare_digest(recebido, API_TOKEN.encode("utf-8")):
+            self._registrar("acesso_negado", 401)
             self._send_json(401, {"erro": "token inválido ou ausente"})
             return False
         return True
@@ -118,13 +156,20 @@ class Handler(BaseHTTPRequestHandler):
 
         m = _ROTA_CONTEUDO.match(parsed.path)
         if m and m.group(2) is None and captura_armazem.apagar(self.captura_dir, m.group(1)):
+            self._registrar("exclusao", 204)
             self.send_response(204)
             self.send_header("Content-Length", "0")
             self.end_headers()
         else:
+            self._registrar("exclusao", 404)
             self._send_json(404, {"erro": "not found"})
 
 
 if __name__ == "__main__":
+    # Token ruim não encerra o processo: a porta 8631 faz parte do healthcheck do contêiner, e o
+    # vigia o reiniciaria (com as impressões junto). A API sobe, mas recusa tudo com 503.
+    motivo = motivo_token_recusado(API_TOKEN)
+    if motivo:
+        registrar("token_recusado", motivo=f"PAGELOG_API_TOKEN {motivo}; a API responde 503 até corrigir o .env")
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.serve_forever()

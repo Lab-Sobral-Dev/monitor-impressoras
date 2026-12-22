@@ -9,7 +9,8 @@ Código do servidor de impressão PRINTSRV (container Docker em 192.86.221.216, 
 - `supervisord.conf` - processos executados dentro do container.
 - `smb.conf` - configuração do Samba.
 - `krb5.conf` - configuração do Kerberos.
-- `pagelog_api.py` - API de log de páginas (autenticada por `PAGELOG_API_TOKEN`).
+- `pagelog_api.py` - API de log de páginas (autenticada por `PAGELOG_API_TOKEN`, de 32 caracteres ou mais;
+  ver `docs/printsrv-tokens.md`).
   `GET /api/filas` lista as filas desativadas (`lpstat -p`, `filas_cups.py`) para o alerta do Zabbix
   (`zabbix/configurar_alerta_filas.py`; ver `docs/monitoramento-externo.md`).
 - `backend-pagecount.py` - backend CUPS que conta páginas.
@@ -19,9 +20,10 @@ Código do servidor de impressão PRINTSRV (container Docker em 192.86.221.216, 
 - `captura_ipp.py` - cliente IPP mínimo que consulta estado, páginas e host de origem do job.
 - `captura_worker.py` - worker: converte `novos/` em `prontos/` e faz a limpeza (idade e espaço).
 - `filas.sh` / `filas.conf` - criam/atualizam as filas CUPS com o backend de captura.
+- `firewall/` - regras da porta 8631 (ver `firewall/LEIA-ME.md`).
 - `vigia/` - vigia systemd que reinicia o contêiner quando fica unhealthy.
 - `zabbix/` - `configurar_alertas.py`, alertas do Zabbix para o PRINTSRV.
-- `tests/` - testes (`python -m unittest discover -s printsrv/tests`, `test_filas.sh`, `test_vigia.sh`).
+- `tests/` - testes (`python -m unittest discover -s printsrv/tests`, `test_filas.sh`, `test_vigia.sh`, `test_firewall.sh`).
 - `.env.example` - modelo do `.env`. O `.env` real nunca entra no git (está no `.gitignore`).
 
 ## Implantação
@@ -76,7 +78,7 @@ Para parar o contêiner de propósito, rode antes `sudo systemctl stop printsrv-
    sudo docker exec printserver python3 -c 'import sys; sys.path.insert(0,"/opt"); import captura_ipp; print(captura_ipp.consultar_job(NN))'
    ```
 7. Imprimir um documento com acentos no nome e conferir se `prontos/<id>/meta.json` mostra os acentos corretamente.
-8. O `.env` deve ter um `PAGELOG_API_TOKEN` longo. Opcional: restringir a porta 8631 ao IP do servidor do Tinta Branca com uma regra iptables na cadeia `DOCKER-USER`.
+8. O `.env` deve ter um `PAGELOG_API_TOKEN` de 32 caracteres ou mais (`openssl rand -hex 32`); senão a API responde 503. Restringir a porta 8631 ao Tinta Branca: `firewall/LEIA-ME.md` (precisa de aprovação).
 9. De outro PC, o `/admin` deve ser negado (403):
    ```
    curl -I http://192.86.221.216:631/admin

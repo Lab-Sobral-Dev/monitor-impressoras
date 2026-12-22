@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import pagelog_api  # noqa: E402
 
-TOKEN = 'segredo-teste'
+TOKEN = 'segredo-de-teste-com-mais-de-32-caracteres'
 CHAVES = {'id', 'job_id', 'fila', 'ip_destino', 'usuario', 'hostname', 'documento',
           'paginas', 'impresso_em', 'tipo', 'arquivos'}
 

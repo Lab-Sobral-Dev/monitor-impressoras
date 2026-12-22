@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import filas_cups  # noqa: E402
 import pagelog_api  # noqa: E402
 
-TOKEN = 'segredo-teste'
+TOKEN = 'segredo-de-teste-com-mais-de-32-caracteres'
 
 # Saída real do lpstat -p (LC_ALL=C) no PRINTSRV, com uma fila parada como a do almoxarifado em 10/12
 LPSTAT = """printer almoxarifado disabled since Wed Dec  9 20:17:10 2026 -
