@@ -118,6 +118,8 @@ const COLUNAS = [
     ['usuarios', 'perfil', "TEXT DEFAULT 'operador'"],
     ['usuarios', 'ver_impressoes', 'INTEGER DEFAULT 0'],
     ['usuarios', 'permissoes', "TEXT DEFAULT '[]'"],
+    // Evento do page_log que gerou a linha; nulo nas gravadas antes de 22/12/2026 ou sem data
+    ['impressoes', 'chave_evento', 'TEXT'],
     ['impressoes_cursor', 'last_line_jobpages', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
@@ -127,6 +129,7 @@ const INDICES = [
     'CREATE INDEX IF NOT EXISTS idx_historico_paginas_impressora ON historico_paginas (impressora_id, coletado_em)',
     'CREATE INDEX IF NOT EXISTS idx_historico_status_impressora ON historico_status (impressora_id, registrado_em)',
     'CREATE INDEX IF NOT EXISTS idx_impressoes_trabalho ON impressoes (impressora, job_id, registrado_em)',
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_impressoes_evento ON impressoes (chave_evento)',
     'CREATE INDEX IF NOT EXISTS idx_impressoes_conteudo_impresso_em ON impressoes_conteudo (impresso_em)',
 ];
 
@@ -140,6 +143,13 @@ const PREENCHIMENTOS = [
 ];
 
 const TABELAS_COM_HISTORICO = ['historico_tinta', 'historico_paginas', 'historico_status', 'trocas_toner'];
+
+const COLUNAS_DE_DATA = [
+    ['impressoes', 'registrado_em'], ['impressoes_contagem', 'registrado_em'], ['trocas_toner', 'registrado_em'],
+    ['historico_status', 'registrado_em'], ['historico_tinta', 'coletado_em'], ['historico_paginas', 'coletado_em'],
+    ['usuarios', 'criado_em'], ['usuarios', 'ultimo_login'], ['notificacoes_lidas', 'lida_em'],
+];
+const DATA_ANTIGA = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]';
 
 // Rodam antes de criar o que falta na estrutura: decidem pelo estado em que o banco chegou.
 const MIGRACOES_INICIAIS = [
@@ -171,6 +181,18 @@ const MIGRACOES = [
             let linhas = 0;
             for (const tabela of TABELAS_COM_HISTORICO) {
                 linhas += (await t.executar(`DELETE FROM ${tabela} WHERE impressora_id NOT IN (SELECT id FROM impressoras)`)).changes;
+            }
+            return linhas;
+        },
+    },
+    {
+        id: '2026-12-22-datas-iso',
+        descricao: 'datas no formato antigo do SQLite passam para ISO UTC (mesmo instante)',
+        async aplicar(t) {
+            let linhas = 0;
+            for (const [tabela, coluna] of COLUNAS_DE_DATA) {
+                linhas += (await t.executar(
+                    `UPDATE ${tabela} SET ${coluna} = REPLACE(${coluna}, ' ', 'T') || '.000Z' WHERE ${coluna} GLOB ?`, [DATA_ANTIGA])).changes;
             }
             return linhas;
         },

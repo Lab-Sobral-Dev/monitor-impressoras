@@ -1,7 +1,9 @@
 'use strict';
 
+const { FUSO_HORAS } = require('./datas');
+
 // ── Gerador de PDF mínimo para impressão ─────────────────────────────────────
-function gerarPDF(texto, relatorio = null) {
+function gerarPDF(texto, relatorio = null, agora = new Date()) {
     const esc = s => String(s ?? '')
         .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
         .replace(/[^\x20-\x7E]/g, ' ')
@@ -82,7 +84,7 @@ function gerarPDF(texto, relatorio = null) {
 
     rect(0, 786, width, 56, rgb.accent);
     textAt(relatorio?.titulo || 'Relatorio de impressoras', margin, 812, 18, rgb.white, 'F2');
-    textAt(`Gerado em ${new Date().toLocaleString('pt-BR')}`, margin, 794, 9, rgb.white);
+    textAt(`Gerado em ${new Date(agora.getTime() + FUSO_HORAS * 3600000).toLocaleString('pt-BR', { timeZone: 'UTC' })}`, margin, 794, 9, rgb.white);
     y = 760;
     if (relatorio && Array.isArray(relatorio.secoes)) {
         relatorio.secoes.forEach(secao => {

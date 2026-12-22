@@ -21,13 +21,12 @@ const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const { prepararBanco } = require('./lib/preparar-banco');
 const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
 const { montarSaude } = require('./lib/saude');
+const { FUSO_HORAS, isoHaDias, msDoBanco } = require('./lib/datas');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
     consumoDiarioPorImpressora, paginasPorPeriodo, horasDoExpediente
 } = require('./lib/analise-historico');
 
-// Fuso dos relatórios (dias, horas e expediente): Fortaleza = -3
-const FUSO_HORAS   = Number.parseInt(process.env.FUSO_HORARIO_HORAS ?? '-3', 10) || 0;
 const FUSO_HORARIO = `${FUSO_HORAS} hours`; // modificador de data do SQLite
 
 const app = express();
@@ -342,9 +341,9 @@ async function buscarPorLogin(login) {
 async function criarConta({ nome, login, perfil, permissoes }) {
     const hash = await hashSenha(crypto.randomBytes(32).toString('hex'));
     const r = await executar(
-        `INSERT OR IGNORE INTO usuarios (nome, usuario, senha_hash, perfil, permissoes)
-         SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(trim(usuario)) = ?)`,
-        [nome, login, hash, perfil, JSON.stringify(permissoes), login]);
+        `INSERT OR IGNORE INTO usuarios (nome, usuario, senha_hash, perfil, permissoes, criado_em)
+         SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(trim(usuario)) = ?)`,
+        [nome, login, hash, perfil, JSON.stringify(permissoes), new Date().toISOString(), login]);
     return r.changes ? r.lastID : null;
 }
 
@@ -375,14 +374,6 @@ let ultimaColetaSnmp = null;      // ms da última coleta SNMP concluída
 let ultimaColetaPrintsrv = null;  // ms da última leitura OK do page_log + job_pages
 
 function registrarColetaSnmp(em = Date.now()) { ultimaColetaSnmp = em; }
-
-// "2026-12-15 12:00:00" (datetime('now') do SQLite, UTC) ou ISO -> ms
-function msDoBanco(texto) {
-    if (!texto) return null;
-    const t = String(texto);
-    const ms = Date.parse(t.includes('T') ? t : `${t.replace(' ', 'T')}Z`);
-    return Number.isFinite(ms) ? ms : null;
-}
 
 // Commit em execução: APP_COMMIT (build do Docker; o .git não entra na imagem) ou o .git local.
 function lerCommit() {
@@ -492,7 +483,8 @@ const limiterSaude = rateLimit({
 app.get('/api/saude', limiterSaude, (req, res) => {
     db.get('SELECT 1 AS ok', [], (err) => {
         const falhaPrintsrv = registroColeta.falhaAtual('printsrv', 'page_log')
-            || registroColeta.falhaAtual('printsrv', 'job_pages');
+            || registroColeta.falhaAtual('printsrv', 'job_pages')
+            || registroColeta.falhaAtual('printsrv', 'gravacao');
         const corpo = montarSaude({
             bancoOk: !err,
             agora: Date.now(),
@@ -713,8 +705,7 @@ function numeroOuNull(v) {
 
 const MESES_PAGE_LOG = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
-// "[10/Dec/2026:15:00:00 +0000]" (%T do CUPS) -> "2026-12-10 15:00:00" em UTC, o mesmo
-// formato do datetime('now') do SQLite usado nas consultas. Inválida -> null.
+// "[10/Dec/2026:15:00:00 +0000]" (%T do CUPS) -> "2026-12-10T15:00:00.000Z". Inválida -> null.
 function dataDoPageLog(texto) {
     const m = /^\[?(\d{1,2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})\]?$/.exec(String(texto || '').trim());
     if (!m || !MESES_PAGE_LOG[m[2]]) return null;
@@ -722,7 +713,7 @@ function dataDoPageLog(texto) {
     const offsetMin = (sinal === '-' ? -1 : 1) * (Number(fh) * 60 + Number(fm));
     const ms = Date.UTC(Number(ano), MESES_PAGE_LOG[mes] - 1, Number(dia), Number(h), Number(min), Number(seg)) - offsetMin * 60000;
     if (!Number.isFinite(ms)) return null;
-    return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+    return new Date(ms).toISOString();
 }
 
 function parsePageLogLine(linha) {
@@ -734,6 +725,7 @@ function parsePageLogLine(linha) {
     // O IPP moderno do Windows (Add-Printer -IppURL) manda "DOMINIO\usuario"; a porta antiga mandava só "usuario".
     const usuario = String(usuarioBruto || '').split('\\').pop();
     if (!impressora || !usuario) return null;
+    const registradoEm = dataDoPageLog(data);
     return {
         impressora,
         usuario,
@@ -742,7 +734,9 @@ function parsePageLogLine(linha) {
         copias: numeroOuNull(copias),
         hostname,
         documento,
-        data: dataDoPageLog(data)
+        data: registradoEm,
+        // Identifica o evento: a mesma linha do log sempre dá a mesma chave (sem data, não há como saber)
+        chave: registradoEm && [impressora, jobId, registradoEm, pagina].join('|')
     };
 }
 
@@ -810,72 +804,76 @@ async function coletarImpressoes() {
     }
 }
 
-// Cada linha é gravada de forma que reler a mesma linha não muda nada: se a coleta
-// cair antes de salvar o cursor, a próxima relê as mesmas linhas sem duplicar.
-// Impressão = impressora + trabalho + hora da impressão (o número do trabalho se repete com o tempo).
+// O lote e o cursor são gravados na mesma transação: ou entra tudo, ou a próxima coleta relê
+// as mesmas linhas. E reler não repete nada, porque cada evento tem uma chave única.
 async function coletarImpressoesAgora() {
-
-    const cursor = await new Promise((resolve, reject) => {
-        db.get('SELECT last_line, last_line_jobpages FROM impressoes_cursor WHERE id = 1', [],
-            (err, row) => err ? reject(err) : resolve(row || { last_line: 0, last_line_jobpages: 0 }));
-    });
+    const [cursor = { last_line: 0, last_line_jobpages: 0 }] = await consultarTodos(
+        'SELECT last_line, last_line_jobpages FROM impressoes_cursor WHERE id = 1');
 
     const [pageLog, jobPages] = await Promise.all([
         buscarPageLog(cursor.last_line),
         buscarJobPages(cursor.last_line_jobpages)
     ]);
 
-    // job_pages.log (backend 'pagecount': documento ou SNMP) tem a contagem real de página/cópia.
-    // O page_log nativo do CUPS, pra fila raw, grava o literal "total" no lugar do número de
-    // página -- nunca conta de verdade. A contagem é guardada em impressoes_contagem e casa com
-    // a impressão por impressora+trabalho com até 1 dia de diferença, chegue ela antes ou depois.
-    if (jobPages && Array.isArray(jobPages.lines)) {
-        for (const linha of jobPages.lines) {
-            const p = parsePageLogLine(linha);
-            if (!p || p.jobId === null || p.pagina === null) continue;
-            await executar(
-                `INSERT OR REPLACE INTO impressoes_contagem (impressora, job_id, paginas, copias, registrado_em)
-                 VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))`,
-                [p.impressora, p.jobId, p.pagina, p.copias, p.data]);
-            // Impressão que já chegou numa coleta anterior
-            await executar(
-                `UPDATE impressoes SET paginas = ?, copias = ?
-                 WHERE impressora = ? AND job_id = ?
-                   AND registrado_em BETWEEN datetime(COALESCE(?, datetime('now')), '-1 day') AND datetime(COALESCE(?, datetime('now')), '+1 day')`,
-                [p.pagina, p.copias, p.impressora, p.jobId, p.data, p.data]);
-        }
+    try {
+        await db.transacao(async t => {
+            // As contagens primeiro: as impressões deste mesmo lote já as encontram
+            for (const linha of linhasDoLog(jobPages)) await gravarContagem(t, linha);
+            for (const linha of linhasDoLog(pageLog)) await gravarImpressao(t, linha);
+            await t.executar('UPDATE impressoes_cursor SET last_line = ?, last_line_jobpages = ? WHERE id = 1',
+                [pageLog?.total_lines ?? cursor.last_line, jobPages?.total_lines ?? cursor.last_line_jobpages]);
+        });
+    } catch (err) {
+        registroColeta.falhou('printsrv', 'gravacao', { tipo: 'banco', motivo: err.code || 'erro ao gravar' });
+        return;
     }
-
-    if (pageLog && Array.isArray(pageLog.lines)) {
-        for (const linha of pageLog.lines) {
-            const p = parsePageLogLine(linha);
-            if (!p) continue;
-            const real = p.jobId === null ? null : (await consultarTodos(
-                `SELECT paginas, copias FROM impressoes_contagem
-                 WHERE impressora = ? AND job_id = ?
-                   AND registrado_em BETWEEN datetime(COALESCE(?, datetime('now')), '-1 day') AND datetime(COALESCE(?, datetime('now')), '+1 day')`,
-                [p.impressora, p.jobId, p.data, p.data]))[0];
-            const paginas = real ? real.paginas : p.pagina;
-            const copias = real ? real.copias : p.copias;
-            await executar(
-                `INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, hostname_origem, documento, registrado_em)
-                 SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now'))
-                 WHERE ? IS NULL OR NOT EXISTS (
-                     SELECT 1 FROM impressoes WHERE impressora = ? AND job_id IS ? AND registrado_em = ?)`,
-                [p.impressora, p.usuario, p.jobId, paginas, copias, p.hostname, p.documento, p.data,
-                 p.data, p.impressora, p.jobId, p.data]);
-        }
-    }
-
+    registroColeta.funcionou('printsrv', 'gravacao');
     if (pageLog && jobPages) ultimaColetaPrintsrv = Date.now();
+}
 
-    const novoLastLine = (pageLog && typeof pageLog.total_lines === 'number') ? pageLog.total_lines : cursor.last_line;
-    const novoLastLineJobpages = (jobPages && typeof jobPages.total_lines === 'number') ? jobPages.total_lines : cursor.last_line_jobpages;
+function linhasDoLog(resposta) {
+    return Array.isArray(resposta?.lines) ? resposta.lines.map(parsePageLogLine).filter(Boolean) : [];
+}
 
-    if (novoLastLine !== cursor.last_line || novoLastLineJobpages !== cursor.last_line_jobpages) {
-        await executar('UPDATE impressoes_cursor SET last_line = ?, last_line_jobpages = ? WHERE id = 1',
-            [novoLastLine, novoLastLineJobpages]);
+// O número do trabalho se repete com o tempo: contagem e impressão só casam com até 1 dia de diferença
+function umDiaEmVolta(iso) {
+    const ms = Date.parse(iso);
+    return [new Date(ms - DIA_MS).toISOString(), new Date(ms + DIA_MS).toISOString()];
+}
+
+// job_pages.log (backend 'pagecount': documento ou SNMP) tem a contagem real de página/cópia.
+// O page_log nativo do CUPS, pra fila raw, grava o literal "total" no lugar do número de
+// página -- nunca conta de verdade. A contagem é guardada em impressoes_contagem e casa com
+// a impressão por impressora+trabalho, chegue ela antes ou depois.
+async function gravarContagem(t, p) {
+    if (p.jobId === null || p.pagina === null) return;
+    const em = p.data ?? new Date().toISOString();
+    await t.executar(
+        'INSERT OR REPLACE INTO impressoes_contagem (impressora, job_id, paginas, copias, registrado_em) VALUES (?, ?, ?, ?, ?)',
+        [p.impressora, p.jobId, p.pagina, p.copias, em]);
+    // Impressão que já chegou numa coleta anterior
+    await t.executar(
+        'UPDATE impressoes SET paginas = ?, copias = ? WHERE impressora = ? AND job_id = ? AND registrado_em BETWEEN ? AND ?',
+        [p.pagina, p.copias, p.impressora, p.jobId, ...umDiaEmVolta(em)]);
+}
+
+async function gravarImpressao(t, p) {
+    const em = p.data ?? new Date().toISOString();
+    if (p.chave) {
+        // A versão anterior gravava a hora da coleta, sem a chave: não repete essas linhas se o log for relido
+        const [antiga] = await t.consultarTodos(
+            `SELECT 1 FROM impressoes WHERE impressora = ? AND job_id IS ? AND usuario = ? AND documento IS ?
+               AND chave_evento IS NULL AND registrado_em BETWEEN ? AND ?`,
+            [p.impressora, p.jobId, p.usuario, p.documento, em, umDiaEmVolta(em)[1]]);
+        if (antiga) return;
     }
+    const [real] = p.jobId === null ? [] : await t.consultarTodos(
+        'SELECT paginas, copias FROM impressoes_contagem WHERE impressora = ? AND job_id = ? AND registrado_em BETWEEN ? AND ?',
+        [p.impressora, p.jobId, ...umDiaEmVolta(em)]);
+    await t.executar(
+        `INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, hostname_origem, documento, registrado_em, chave_evento)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chave_evento) DO NOTHING`,
+        [p.impressora, p.usuario, p.jobId, real ? real.paginas : p.pagina, real ? real.copias : p.copias, p.hostname, p.documento, em, p.chave]);
 }
 
 // ── Rotas ─────────────────────────────────────────────────────────────────────
@@ -1116,7 +1114,7 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
         const user = await provisionarUsuarioAcoplado(payload.sub, payload.email);
         if (!user.ativo) return res.status(401).send('Usuário desativado.');
 
-        db.run('UPDATE usuarios SET ultimo_login = datetime(\'now\') WHERE id = ?', [user.id]);
+        db.run('UPDATE usuarios SET ultimo_login = ? WHERE id = ?', [new Date().toISOString(), user.id]);
         const sessao = JSON.stringify({
             token: gerarTokenAdmin(user),
             usuario: user.usuario,
@@ -1454,11 +1452,11 @@ app.get('/api/relatorios/tinta/:id', exigirPermissao('relatorios'), (req, res, n
                 ROUND(AVG(percentual)) AS percentual_medio,
                 MIN(percentual) AS percentual_min
          FROM historico_tinta
-         WHERE impressora_id = ? AND coletado_em >= datetime('now', '-30 days')
+         WHERE impressora_id = ? AND coletado_em >= ?
            AND (cor = 'Preto' OR (SELECT tipo FROM impressoras WHERE id = historico_tinta.impressora_id) <> 'Mono')
          GROUP BY cor, strftime('%Y-%m-%d', coletado_em, '${FUSO_HORARIO}')
          ORDER BY dia ASC, cor ASC`,
-        [req.params.id], (err, rows) => {
+        [req.params.id, isoHaDias(30)], (err, rows) => {
             if (err) return next(err);
             res.json(rows);
         }
@@ -1470,7 +1468,7 @@ app.get('/api/relatorios/tinta/:id', exigirPermissao('relatorios'), (req, res, n
 async function momentosDeTrocaDeAparelho(dias) {
     const linhas = await consultarTodos(
         `SELECT impressora_id, paginas_total AS total, coletado_em AS em FROM historico_paginas
-         WHERE coletado_em >= datetime('now', ?) ORDER BY impressora_id, coletado_em`, [`-${dias + 1} days`]);
+         WHERE coletado_em >= ? ORDER BY impressora_id, coletado_em`, [isoHaDias(dias + 1)]);
     const trocas = new Map();
     for (let i = 1; i < linhas.length; i++) {
         const a = linhas[i - 1], b = linhas[i];
@@ -1501,9 +1499,9 @@ app.get('/api/relatorios/trocas-toner', exigirPermissao('relatorios'), (req, res
                 h.cor, h.percentual, h.coletado_em
          FROM historico_tinta h
          JOIN impressoras i ON i.id = h.impressora_id
-         WHERE h.coletado_em >= datetime('now', ?)
+         WHERE h.coletado_em >= ?
          ORDER BY h.impressora_id ASC, h.cor ASC, h.coletado_em ASC`,
-        [`-${dias} days`], async (err, rows) => {
+        [isoHaDias(dias)], async (err, rows) => {
             if (err) return next(err);
             const grupos = new Map();
             for (const row of rows) {
@@ -1546,9 +1544,9 @@ app.get('/api/relatorios/trocas-toner', exigirPermissao('relatorios'), (req, res
                         t.observacao, t.usuario, t.registrado_em AS data
                  FROM trocas_toner t
                  JOIN impressoras i ON i.id = t.impressora_id
-                 WHERE t.registrado_em >= datetime('now', ?)
+                 WHERE t.registrado_em >= ?
                  ORDER BY t.registrado_em DESC`,
-                [`-${dias} days`], (err2, manuais) => {
+                [isoHaDias(dias)], (err2, manuais) => {
                     if (err2) return next(err2);
                     for (const m of manuais) eventos.push({ ...m, origem: 'manual' });
                     eventos.sort((a, b) => String(b.data).localeCompare(String(a.data)));
@@ -1584,9 +1582,9 @@ app.post('/api/relatorios/trocas-toner', exigirPermissao('relatorios'), (req, re
         const usuario = req.adminUser.usuario;
         db.run(
             `INSERT INTO trocas_toner
-             (impressora_id, cor, percentual_anterior, percentual_novo, observacao, usuario)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [impId, corLimpa, pctAnt, pctNovo, String(observacao || '').trim(), usuario],
+             (impressora_id, cor, percentual_anterior, percentual_novo, observacao, usuario, registrado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [impId, corLimpa, pctAnt, pctNovo, String(observacao || '').trim(), usuario, new Date().toISOString()],
             function(insertErr) {
                 if (insertErr) return next(insertErr);
                 res.status(201).json({ sucesso: true, id: this.lastID });
@@ -1621,10 +1619,10 @@ app.get('/api/relatorios/disponibilidade', exigirPermissao('relatorios'), (req, 
                 MAX(CASE WHEN h.online = 0 AND ${NO_EXPEDIENTE} THEN h.registrado_em END) AS ultimo_offline
          FROM impressoras i
          LEFT JOIN historico_status h
-                ON h.impressora_id = i.id AND h.registrado_em >= datetime('now', '-30 days')
+                ON h.impressora_id = i.id AND h.registrado_em >= ?
          WHERE i.conexao <> 'usb'
          GROUP BY i.id ORDER BY uptime_pct ASC, i.nome ASC`,
-        [], (err, rows) => {
+        [isoHaDias(30)], (err, rows) => {
             if (err) return next(err);
             res.json(rows);
         }
@@ -1635,7 +1633,7 @@ app.get('/api/relatorios/disponibilidade', exigirPermissao('relatorios'), (req, 
 // Período em dias (7/30/90) e limite ISO-8601 UTC, comparável com impresso_em
 function limitePeriodoImpressoes(valor) {
     const dias = new Set([7, 30, 90]).has(Number(valor)) ? Number(valor) : 7;
-    return new Date(Date.now() - dias * 86400000).toISOString();
+    return isoHaDias(dias);
 }
 
 // Setor pelo nome da fila, igual à tela Impressões por setor; modelo da impressora de rede pelo IP (USB não tem IP)
@@ -1742,8 +1740,8 @@ app.get('/api/impressoes/:id/arquivo/:n', exigirVerImpressoes, async (req, res, 
 app.get('/api/relatorios/auditoria', exigirPermissao('relatorios'), (req, res, next) => {
     const diasPermitidos = new Set([7, 30, 90, 180]);
     const dias = diasPermitidos.has(Number(req.query.dias)) ? Number(req.query.dias) : 7;
-    const condicoes = [`registrado_em >= datetime('now', '-${dias} days')`];
-    const params = [];
+    const condicoes = ['registrado_em >= ?'];
+    const params = [isoHaDias(dias)];
     if (req.query.usuario) {
         condicoes.push('usuario LIKE ?');
         params.push(`%${req.query.usuario}%`);
@@ -1778,10 +1776,10 @@ app.get('/api/relatorios/impressoes-setor', exigirPermissao('relatorios'), async
     try {
         const permitidos = new Set([7, 30, 90]);
         const dias = permitidos.has(Number(req.query.dias)) ? Number(req.query.dias) : 7;
-        // Um dia a mais de folga: o corte por dia local (UTC-3) é feito em montarImpressoesPorSetor
+        // Um dia a mais de folga: o corte por dia local é feito em montarImpressoesPorSetor
         const registros = await consultarTodos(
             `SELECT impressora, paginas, copias, registrado_em FROM impressoes
-             WHERE registrado_em >= datetime('now', ?)`, [`-${dias + 1} days`]);
+             WHERE registrado_em >= ?`, [isoHaDias(dias + 1)]);
         res.json(montarImpressoesPorSetor(registros, dias));
     } catch (e) {
         next(e);
@@ -1882,8 +1880,9 @@ app.post('/api/notificacoes/lidas', exigirPermissao('dashboard'), async (req, re
     else return res.status(400).json({ erro: 'Informe "ids" (lista de números) ou "todas": true.' });
     try {
         const usuario = req.adminUser.usuario;
+        const agora = new Date().toISOString();
         for (const id of lista) {
-            await executar('INSERT OR IGNORE INTO notificacoes_lidas (usuario, evento_id) VALUES (?, ?)', [usuario, id]);
+            await executar('INSERT OR IGNORE INTO notificacoes_lidas (usuario, evento_id, lida_em) VALUES (?, ?, ?)', [usuario, id, agora]);
         }
         res.json({ marcadas: lista.length });
     } catch (e) {

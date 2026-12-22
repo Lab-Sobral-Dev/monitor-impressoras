@@ -196,20 +196,20 @@ describe('coletarImpressoes', () => {
     it('grava a hora da impressão (data do page_log), não a hora da coleta', async () => {
         pageLogLines = ['"rh|ana|80|[10/Dec/2026:15:04:05 +0000]|total|1|LABRH01|folha.pdf"'];
         await coletarImpressoes();
-        expect(await runQuery('SELECT registrado_em FROM impressoes')).toEqual([{ registrado_em: '2026-12-10 15:04:05' }]);
+        expect(await runQuery('SELECT registrado_em FROM impressoes')).toEqual([{ registrado_em: '2026-12-10T15:04:05.000Z' }]);
     });
 
     it('converte data com fuso diferente de UTC', async () => {
         pageLogLines = ['"rh|ana|81|[10/Dec/2026:12:04:05 -0300]|total|1|LABRH01|folha.pdf"'];
         await coletarImpressoes();
-        expect(await runQuery('SELECT registrado_em FROM impressoes')).toEqual([{ registrado_em: '2026-12-10 15:04:05' }]);
+        expect(await runQuery('SELECT registrado_em FROM impressoes')).toEqual([{ registrado_em: '2026-12-10T15:04:05.000Z' }]);
     });
 
     it('linha sem data válida usa a hora da coleta', async () => {
         pageLogLines = ['"rh|ana|82|sem-data|total|1|LABRH01|folha.pdf"'];
         await coletarImpressoes();
         const [r] = await runQuery('SELECT registrado_em FROM impressoes');
-        expect(r.registrado_em).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        expect(r.registrado_em).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     });
 
     it('relendo as mesmas linhas (coleta interrompida antes de salvar o cursor) não duplica', async () => {
@@ -250,6 +250,54 @@ describe('coletarImpressoes', () => {
         jobPagesLines = ['qualidade-driver|jsilva|90|[01/Dec/2026:15:00:05 +0000]|6|1||os.pdf'];
         await coletarImpressoes();
         expect(await runQuery('SELECT paginas FROM impressoes')).toEqual([{ paginas: 6 }]);
+    });
+
+    it('gravação que falha no meio do lote não grava nada nem avança o cursor; a próxima coleta traz tudo uma vez', async () => {
+        pageLogLines = ['a', 'b', 'c'].map((doc, i) => `"rh|ana|${100 + i}|[11/Dec/2026:10:0${i}:00 +0000]|total|1|LABRH01|${doc}.pdf"`);
+        await runQuery("CREATE TRIGGER falha BEFORE INSERT ON impressoes WHEN NEW.documento = 'c.pdf' BEGIN SELECT RAISE(ABORT, 'disco'); END");
+        const erro = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const info = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            await coletarImpressoes();
+            await coletarImpressoes();
+            expect(await runQuery('SELECT COUNT(*) n FROM impressoes')).toEqual([{ n: 0 }]);
+            expect(await runQuery('SELECT last_line FROM impressoes_cursor')).toEqual([{ last_line: 0 }]);
+            const avisos = erro.mock.calls.map(c => { try { return JSON.parse(c[0]); } catch { return {}; } }).filter(l => l.recurso === 'gravacao');
+            expect(avisos).toHaveLength(1); // uma vez por motivo, como as outras falhas de coleta
+            await runQuery('DROP TRIGGER falha');
+            await coletarImpressoes();
+        } finally {
+            await runQuery('DROP TRIGGER IF EXISTS falha');
+            erro.mockRestore();
+            info.mockRestore();
+        }
+        expect(await runQuery('SELECT job_id FROM impressoes ORDER BY job_id')).toEqual([{ job_id: 100 }, { job_id: 101 }, { job_id: 102 }]);
+        expect(await runQuery('SELECT last_line FROM impressoes_cursor')).toEqual([{ last_line: 3 }]);
+    });
+
+    it('o próprio banco recusa a mesma impressão duas vezes', async () => {
+        pageLogLines = ['"rh|ana|110|[11/Dec/2026:10:00:00 +0000]|total|1|LABRH01|a.pdf"'];
+        await coletarImpressoes();
+        await expect(runQuery('INSERT INTO impressoes (impressora, usuario, job_id, chave_evento) SELECT impressora, usuario, job_id, chave_evento FROM impressoes')).rejects.toThrow(/UNIQUE/);
+    });
+
+    it('páginas do mesmo trabalho no mesmo segundo são linhas diferentes', async () => {
+        pageLogLines = [1, 2, 3].map(p => `"rh|ana|111|[11/Dec/2026:10:00:00 +0000]|${p}|1|LABRH01|a.pdf"`);
+        await coletarImpressoes();
+        await zerarCursor();
+        await coletarImpressoes();
+        expect(await runQuery('SELECT COUNT(*) n FROM impressoes')).toEqual([{ n: 3 }]);
+    });
+
+    it('reler o log não repete impressões gravadas pela versão anterior (com a hora da coleta)', async () => {
+        await runQuery(`INSERT INTO impressoes (impressora, usuario, job_id, copias, documento, registrado_em)
+                        VALUES ('rh', 'ana', 112, 1, 'a.pdf', '2026-12-11T10:00:40.000Z')`);
+        pageLogLines = [
+            '"rh|ana|112|[11/Dec/2026:10:00:00 +0000]|total|1|LABRH01|a.pdf"',
+            '"rh|bia|112|[11/Dec/2026:10:00:00 +0000]|total|1|LABRH01|outro.pdf"',
+        ];
+        await coletarImpressoes();
+        expect(await runQuery('SELECT usuario FROM impressoes ORDER BY id')).toEqual([{ usuario: 'ana' }, { usuario: 'bia' }]);
     });
 
     it('/api/saude mostra a idade da última coleta do PRINTSRV e a falha em andamento', async () => {

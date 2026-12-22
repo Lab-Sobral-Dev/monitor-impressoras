@@ -3,6 +3,8 @@
 // Páginas impressas por setor e por dia (Relatórios → Auditoria → Impressões por setor).
 // A fila do PRINTSRV tem o nome do setor; "<fila>-frente-verso" e "<fila>-driver" somam no mesmo setor.
 
+const { FUSO_HORAS, msDoBanco } = require('./datas');
+
 const SETORES = {
     'almoxarifado': 'Almoxarifado',
     'contabilidade': 'Contabilidade',
@@ -20,8 +22,6 @@ const SETORES = {
 };
 const OUTROS = 'Outros';
 
-// Brasil (Sobral) não tem horário de verão: o dia local é sempre UTC-3.
-const FUSO_HORAS = -3;
 
 function setorDaFila(fila) {
     const base = String(fila || '').trim().toLowerCase().replace(/-(frente-verso|driver)$/, '');
@@ -60,15 +60,14 @@ function registroDeAuditoria(r) {
     return r;
 }
 
-function diaLocal(registradoEm) {
-    // registrado_em é "AAAA-MM-DD HH:MM:SS" em UTC (datetime('now') do SQLite)
-    const t = Date.parse(String(registradoEm).replace(' ', 'T') + 'Z');
-    if (Number.isNaN(t)) return null;
-    return new Date(t + FUSO_HORAS * 3600000).toISOString().slice(0, 10);
+function diaLocal(registradoEm, fusoHoras = FUSO_HORAS) {
+    const t = msDoBanco(registradoEm);
+    if (t === null) return null;
+    return new Date(t + fusoHoras * 3600000).toISOString().slice(0, 10);
 }
 
-function ultimosDias(dias, agora = new Date()) {
-    const hoje = Date.parse(new Date(agora.getTime() + FUSO_HORAS * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
+function ultimosDias(dias, agora = new Date(), fusoHoras = FUSO_HORAS) {
+    const hoje = Date.parse(new Date(agora.getTime() + fusoHoras * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
     const lista = [];
     for (let i = dias - 1; i >= 0; i--) lista.push(new Date(hoje - i * 86400000).toISOString().slice(0, 10));
     return lista;
@@ -80,13 +79,13 @@ function ehDiaUtil(dia) {
 }
 
 // registros: [{ impressora, paginas, copias, registrado_em }]
-function montarImpressoesPorSetor(registros, dias, agora = new Date()) {
-    const listaDias = ultimosDias(dias, agora);
+function montarImpressoesPorSetor(registros, dias, agora = new Date(), fusoHoras = FUSO_HORAS) {
+    const listaDias = ultimosDias(dias, agora, fusoHoras);
     const indice = new Map(listaDias.map((d, i) => [d, i]));
     const porSetor = new Map(Object.values(SETORES).map(nome => [nome, new Array(listaDias.length).fill(0)]));
 
     for (const r of registros) {
-        const i = indice.get(diaLocal(r.registrado_em));
+        const i = indice.get(diaLocal(r.registrado_em, fusoHoras));
         if (i === undefined) continue;
         const setor = setorDaFila(r.impressora);
         if (!porSetor.has(setor)) porSetor.set(setor, new Array(listaDias.length).fill(0));

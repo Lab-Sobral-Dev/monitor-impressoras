@@ -17,7 +17,8 @@ describe('parsePageLogLine', () => {
             copias: 1,
             hostname: 'LABTI07',
             documento: 'relatorio.pdf',
-            data: '2026-09-08 14:55:09'
+            data: '2026-09-08T14:55:09.000Z',
+            chave: 'PIXMA130|42|2026-09-08T14:55:09.000Z|1'
         });
     });
 
