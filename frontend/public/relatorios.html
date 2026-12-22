@@ -6,7 +6,7 @@
   <title>Impressoras Sobral | Relat&oacute;rios</title>
   <link rel="stylesheet" href="shared.css">
   <link rel="stylesheet" href="admin.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="vendor/chart.js/chart-4.4.3.umd.js"></script>
   <style>
     .rel-tabs{display:flex;gap:6px;margin-bottom:24px;flex-wrap:wrap}
     .rel-tab{background:var(--card);border:1px solid var(--bd);color:var(--mt);padding:8px 16px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;transition:all .2s;font-family:inherit}
@@ -226,6 +226,7 @@
       <div class="chart-wrap">
         <div class="chart-title">Evolu&ccedil;&atilde;o dos suprimentos &mdash; &uacute;ltimos 30 dias</div>
         <div class="chart-inner"><canvas id="chart-tinta"></canvas></div>
+        <div class="empty-state" id="tinta-msg" role="status" hidden></div>
       </div>
     </div>
 
@@ -385,7 +386,7 @@
 </div>
 
 <script>
-  initUserLabel(); initUserLabel(); initClock(); setActiveNav();
+  initUserLabel(); initClock(); setActiveNav();
 
   const COR_MAP = {
     preto:   {border:'#555',      bg:'rgba(80,80,80,.25)'},
@@ -413,7 +414,6 @@
   }
 
   const pClass = classeNivel;
-  const token = () => { try { const t = JSON.parse(sessionStorage.getItem('ic_token') || 'null'); return t && t.token ? t.token : ''; } catch { return ''; } };
 
   let impressoras    = [];
   let periodoPaginas = 'dia';
@@ -421,44 +421,25 @@
   let chartImp       = null;
   let chartTinta     = null;
 
-  function escHTML(s) {
-    return String(s ?? '').replace(/[&<>"']/g,
-      m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
-  }
+  const erroNaTela = (titulo, e) => '<div class="empty-state" role="alert">' + titulo + ' ' + esc(e.message) + '</div>';
 
-  function authFetchHeaders(extra = {}) {
-    const tk = token();
-    return tk ? { ...extra, Authorization:'Bearer ' + tk } : extra;
-  }
-
-  function irParaSessaoEncerrada() {
-    sessionStorage.removeItem('ic_token');
-    window.location.replace('sessao.html');
-  }
-
-  async function fetchJSON(url, options = {}) {
-    const headers = authFetchHeaders(options.headers || {});
-    const res = await fetch(url, { ...options, headers });
-    if (res.status === 401) {
-      irParaSessaoEncerrada();
-      throw new Error('Sessão expirada. Faça login novamente.');
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.erro || 'Erro ao carregar dados.');
-    }
-    return res.json();
+  // Gráfico ou mensagem no lugar dele: o canvas nunca sai da página
+  function mostrarMensagem(canvasId, msgId, texto) {
+    const msg = document.getElementById(msgId);
+    msg.textContent = texto || '';
+    msg.hidden = !texto;
+    document.getElementById(canvasId).parentElement.hidden = !!texto;
   }
 
   async function carregarLista() {
     try {
-      impressoras = await fetchJSON('/api/impressoras');
+      impressoras = await apiJSON('/api/impressoras');
       ['sel-ficha','sel-imp','sel-tinta','sel-print'].forEach(id => {
         const sel = document.getElementById(id);
         const cur = sel.value;
         sel.innerHTML = '<option value="">— Selecione uma impressora —</option>' +
           impressoras.map(i =>
-            '<option value="' + i.id + '">' + escHTML(i.fabricante||i.nome) + ' — ' + escHTML(i.localizacao||i.ip) + '</option>'
+            '<option value="' + Number(i.id) + '">' + esc(i.fabricante||i.nome) + ' — ' + esc(i.localizacao||i.ip) + '</option>'
           ).join('');
         if (cur) sel.value = cur;
       });
@@ -466,7 +447,7 @@
       if (trocaSel) {
         const curTroca = trocaSel.value;
         trocaSel.innerHTML = '<option value="">— Selecione uma impressora —</option>' +
-          impressoras.map(i => '<option value="' + i.id + '">' + escHTML(i.fabricante||i.nome) + ' — ' + escHTML(i.localizacao||i.ip) + '</option>').join('');
+          impressoras.map(i => '<option value="' + Number(i.id) + '">' + esc(i.fabricante||i.nome) + ' — ' + esc(i.localizacao||i.ip) + '</option>').join('');
         if (curTroca) trocaSel.value = curTroca;
       }
       if (!document.getElementById('sel-ficha').value && impressoras.length) {
@@ -475,7 +456,10 @@
         if (trocaSel) trocaSel.value = firstId;
         carregarFicha();
       }
-    } catch(e) { console.error(e); }
+    } catch(e) {
+      console.error(e);
+      document.getElementById('ficha-content').innerHTML = erroNaTela('Erro ao carregar a lista de impressoras.', e);
+    }
   }
 
   function mudarAba(aba, btn) {
@@ -500,37 +484,38 @@
     }
     div.innerHTML = '<div class="empty-state">Carregando...</div>';
     try {
-      const lista = await fetchJSON('/api/relatorios/impressoras');
+      const lista = await apiJSON('/api/relatorios/impressoras');
       const imp  = lista.find(i => String(i.id) === String(id));
       if (!imp) { div.innerHTML = '<div class="empty-state">Impressora n&atilde;o encontrada.</div>'; return; }
       const sups = Array.isArray(imp.suprimentos) ? imp.suprimentos : [];
       let html = '<div class="ficha-grid">';
-      html += '<div class="ficha-item"><div class="ficha-label">Fabricante</div><div class="ficha-val">' + escHTML(imp.nome) + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">Modelo</div><div class="ficha-val" style="font-size:14px">' + escHTML(imp.modelo||'—') + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">IP</div><div class="ficha-val" style="font-size:14px;color:var(--accent)">' + escHTML(enderecoImpressora(imp)) + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">N&ordm; de s&eacute;rie</div><div class="ficha-val" style="font-size:14px">' + (imp.numero_serie ? escHTML(imp.numero_serie) : '&mdash;') + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">Localiza&ccedil;&atilde;o</div><div class="ficha-val" style="font-size:14px">' + escHTML(imp.localizacao||'—') + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">Tipo</div><div class="ficha-val" style="font-size:14px">' + escHTML(imp.tipo||'—') + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">Material</div><div class="ficha-val" style="font-size:14px">' + escHTML(imp.material||'—') + '</div></div>';
-      html += '<div class="ficha-item"><div class="ficha-label">Status</div><div class="ficha-val ' + (imp.online?'ok':estaOffline(imp)?'no':semLeituraSNMP(imp)?'wn':'') + '" title="' + escHTML(motivoSemDados(imp)) + '">' + rotuloSituacao(imp) + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Fabricante</div><div class="ficha-val">' + esc(imp.nome) + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Modelo</div><div class="ficha-val" style="font-size:14px">' + esc(imp.modelo||'—') + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">IP</div><div class="ficha-val" style="font-size:14px;color:var(--accent)">' + esc(enderecoImpressora(imp)) + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">N&ordm; de s&eacute;rie</div><div class="ficha-val" style="font-size:14px">' + (imp.numero_serie ? esc(imp.numero_serie) : '&mdash;') + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Localiza&ccedil;&atilde;o</div><div class="ficha-val" style="font-size:14px">' + esc(imp.localizacao||'—') + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Tipo</div><div class="ficha-val" style="font-size:14px">' + esc(imp.tipo||'—') + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Material</div><div class="ficha-val" style="font-size:14px">' + esc(imp.material||'—') + '</div></div>';
+      html += '<div class="ficha-item"><div class="ficha-label">Status</div><div class="ficha-val ' + (imp.online?'ok':estaOffline(imp)?'no':semLeituraSNMP(imp)?'wn':'') + '" title="' + esc(motivoSemDados(imp)) + '">' + rotuloSituacao(imp) + '</div></div>';
       html += '<div class="ficha-item"><div class="ficha-label">P&aacute;ginas (total)</div><div class="ficha-val">' + (imp.paginas_total!=null ? Number(imp.paginas_total).toLocaleString('pt-BR') : '&mdash;') + '</div></div>';
       html += '</div>';
       // Mesmos avisos do painel: leitura não confiável, nível não informado, sem resposta
-      if (avisoSuprimentoParcial(imp)) html += '<div class="aviso-leitura" role="note" style="margin-bottom:14px">ℹ️ ' + escHTML(avisoSuprimentoParcial(imp)) + '</div>';
-      if (imp.leitura_suspeita) html += '<div class="aviso-leitura" role="note" style="margin-bottom:14px">⚠️ ' + escHTML(avisoLeituraSuspeita(imp)) + '</div>';
+      if (avisoSuprimentoParcial(imp)) html += '<div class="aviso-leitura" role="note" style="margin-bottom:14px">ℹ️ ' + esc(avisoSuprimentoParcial(imp)) + '</div>';
+      if (imp.leitura_suspeita) html += '<div class="aviso-leitura" role="note" style="margin-bottom:14px">⚠️ ' + esc(avisoLeituraSuspeita(imp)) + '</div>';
       if (sups.length) {
         html += '<div class="chart-wrap"><div class="chart-title">Suprimentos atuais</div><div class="sup-bars">';
         sups.forEach(s => {
+          const pct = Number(s.percentual);
           const prev = textoPrevisao(imp, s.nome);
-          html += '<div class="srow"><div class="smeta"><span>' + escHTML(s.nome) + '</span><span class="pct ' + pClass(s.percentual) + '">' + (prev ? '<small class="iprev">' + escHTML(prev) + ' · </small>' : '') + s.percentual + '%</span></div>';
-          html += '<div class="bar"><div class="fill ' + corC(s.nome) + '" style="width:' + s.percentual + '%" role="progressbar"></div></div></div>';
+          html += '<div class="srow"><div class="smeta"><span>' + esc(s.nome) + '</span><span class="pct ' + pClass(pct) + '">' + (prev ? '<small class="iprev">' + esc(prev) + ' · </small>' : '') + pct + '%</span></div>';
+          html += '<div class="bar"><div class="fill ' + corC(s.nome) + '" style="width:' + pct + '%" role="progressbar"></div></div></div>';
         });
         html += '</div>' + linhaEstoque(imp) + '</div>';
       } else {
-        html += '<div class="empty-state" style="padding:18px">' + escHTML(motivoSemDados(imp)) + '</div>';
+        html += '<div class="empty-state" style="padding:18px">' + esc(motivoSemDados(imp)) + '</div>';
       }
       div.innerHTML = html;
-    } catch(e) { div.innerHTML = '<div class="empty-state">Erro ao carregar dados.</div>'; }
+    } catch(e) { div.innerHTML = erroNaTela('Erro ao carregar dados.', e); }
   }
 
   function setPeriodo(p, btn) {
@@ -557,11 +542,11 @@
     const id = document.getElementById('sel-imp').value;
     if (!id) return;
     try {
-      const json   = await fetchJSON('/api/relatorios/paginas/' + id + '?periodo=' + periodoPaginas);
+      const json   = await apiJSON('/api/relatorios/paginas/' + id + '?periodo=' + periodoPaginas);
       const dados  = json.periodos || [];
       const totalAtual = json.total_atual;
       const labels = dados.map(d => d.periodo);
-      const values = dados.map(d => d.paginas_impressas);
+      const values = dados.map(d => Number(d.paginas_impressas));
       const total  = values.reduce((a,b) => a+b, 0);
       const resumo = document.getElementById('imp-resumo');
       if (dados.length) {
@@ -591,14 +576,18 @@
             y:{ticks:{color:'var(--mt)',font:{size:11}}, grid:{color:'rgba(255,255,255,.05)'}, beginAtZero:true}
           }}
       });
-    } catch(e) { console.error(e); }
+    } catch(e) {
+      console.error(e);
+      if (chartImp) { chartImp.destroy(); chartImp = null; }
+      document.getElementById('imp-resumo').innerHTML = erroNaTela('Erro ao carregar as impressões.', e);
+    }
   }
 
   async function carregarTinta() {
     const id = document.getElementById('sel-tinta').value;
     if (!id) return;
     try {
-      const dados = await fetchJSON('/api/relatorios/tinta/' + id);
+      const dados = await apiJSON('/api/relatorios/tinta/' + id);
       const cores = [...new Set(dados.map(d => d.cor))];
       const dias  = [...new Set(dados.map(d => d.dia))].sort();
       const datasets = cores.map(cor => {
@@ -609,7 +598,9 @@
           }), borderColor:c.border, backgroundColor:c.bg,
           fill:true, tension:0.3, spanGaps:true, pointRadius:3};
       });
-      if (chartTinta) chartTinta.destroy();
+      if (chartTinta) { chartTinta.destroy(); chartTinta = null; }
+      mostrarMensagem('chart-tinta', 'tinta-msg', dados.length ? '' : 'Sem histórico de tinta ainda. Dados coletados a cada hora.');
+      if (!dados.length) return;
       const ctx = document.getElementById('chart-tinta').getContext('2d');
       chartTinta = new Chart(ctx, {
         type:'line',
@@ -622,11 +613,11 @@
                grid:{color:'rgba(255,255,255,.05)'}, min:0, max:100}
           }}
       });
-      if (!dados.length) {
-        document.querySelector('#panel-tinta .chart-wrap').innerHTML =
-          '<div class="empty-state">Sem hist&oacute;rico de tinta ainda. Dados coletados a cada hora.</div>';
-      }
-    } catch(e) { console.error(e); }
+    } catch(e) {
+      console.error(e);
+      if (chartTinta) { chartTinta.destroy(); chartTinta = null; }
+      mostrarMensagem('chart-tinta', 'tinta-msg', 'Erro ao carregar o consumo de tinta. ' + e.message);
+    }
   }
 
   function renderTrocasPainel(json) {
@@ -645,9 +636,9 @@
     html += '<div class="swap-alerts">';
     eventos.forEach(e => {
       const data = e.data ? new Date(String(e.data).replace(' ', 'T')).toLocaleString('pt-BR') : '-';
-      html += '<div class="swap-alert"><div><strong>' + escHTML(e.nome || 'Impressora') + '</strong>' +
-        '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + escHTML(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + escHTML(e.localizacao || e.ip || '-') + ' | ' + escHTML(e.modelo || '-') + ' | ' + data + '</small>' +
-        '<small>Suprimento: ' + escHTML(e.cor || '-') + ' | ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + escHTML(e.observacao) : '') + '</small></div>' +
+      html += '<div class="swap-alert"><div><strong>' + esc(e.nome || 'Impressora') + '</strong>' +
+        '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + esc(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + esc(e.localizacao || e.ip || '-') + ' | ' + esc(e.modelo || '-') + ' | ' + data + '</small>' +
+        '<small>Suprimento: ' + esc(e.cor || '-') + ' | ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + esc(e.observacao) : '') + '</small></div>' +
         '<div class="swap-pill">' + (e.origem === 'manual' ? 'Real' : '+' + Number(e.diferenca || 0) + '%') + '</div></div>';
     });
     html += '</div>';
@@ -658,11 +649,11 @@
     const div = document.getElementById('trocas-content');
     div.innerHTML = '<div class="empty-state">Verificando trocas de toner...</div>';
     try {
-      const json = await fetchJSON('/api/relatorios/trocas-toner?dias=' + periodoTrocas);
+      const json = await apiJSON('/api/relatorios/trocas-toner?dias=' + periodoTrocas);
       div.innerHTML = renderTrocasPainel(json);
     } catch(e) {
       console.error(e);
-      div.innerHTML = '<div class="empty-state">Erro ao verificar trocas de toner.</div>';
+      div.innerHTML = erroNaTela('Erro ao verificar trocas de toner.', e);
     }
   }
 
@@ -680,7 +671,7 @@
     const atual = sel.value;
     const nomes = [...new Set(registros.map(r => r.impressora).filter(Boolean))].sort();
     sel.innerHTML = '<option value="">— Todas as impressoras —</option>' +
-      nomes.map(n => '<option value="' + escHTML(n) + '">' + escHTML(n) + '</option>').join('');
+      nomes.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
     if (nomes.includes(atual)) sel.value = atual;
   }
 
@@ -704,7 +695,7 @@
     html += '<div class="tbl-wrap"><table><thead><tr><th>Usu&aacute;rio</th><th>Impressora</th><th>Documento</th><th>P&aacute;ginas</th><th>C&oacute;pias</th><th>Esta&ccedil;&atilde;o</th><th>Quando</th></tr></thead><tbody>';
     registros.forEach(r => {
       const quando = r.registrado_em ? new Date(String(r.registrado_em).replace(' ', 'T')).toLocaleString('pt-BR') : '-';
-      html += '<tr><td>' + escHTML(r.usuario||'-') + '</td><td>' + escHTML(r.impressora||'-') + '</td><td>' + escHTML(r.documento||'-') + '</td><td>' + (r.paginas ?? '-') + '</td><td>' + (r.copias ?? '-') + '</td><td>' + escHTML(r.hostname_origem||'-') + '</td><td>' + quando + '</td></tr>';
+      html += '<tr><td>' + esc(r.usuario||'-') + '</td><td>' + esc(r.impressora||'-') + '</td><td>' + esc(r.documento||'-') + '</td><td>' + esc(r.paginas ?? '-') + '</td><td>' + esc(r.copias ?? '-') + '</td><td>' + esc(r.hostname_origem||'-') + '</td><td>' + quando + '</td></tr>';
     });
     html += '</tbody></table></div>';
     return html;
@@ -719,12 +710,12 @@
       const params = new URLSearchParams({ dias: periodoAuditoria });
       if (usuario) params.set('usuario', usuario);
       if (impressora) params.set('impressora', impressora);
-      const json = await fetchJSON('/api/relatorios/auditoria?' + params.toString());
+      const json = await apiJSON('/api/relatorios/auditoria?' + params.toString());
       if (!impressora) popularFiltroImpressorasAuditoria(json.registros || []);
       div.innerHTML = renderAuditoriaPainel(json);
     } catch(e) {
       console.error(e);
-      div.innerHTML = '<div class="empty-state">Erro ao carregar auditoria de impress&atilde;o.</div>';
+      div.innerHTML = erroNaTela('Erro ao carregar auditoria de impress&atilde;o.', e);
     }
   }
 
@@ -753,14 +744,7 @@
     if (!payload.impressora_id) { alert('Selecione a impressora.'); return; }
     if (!payload.cor) { alert('Informe a cor ou suprimento.'); return; }
     try {
-      const res = await fetch('/api/relatorios/trocas-toner', {
-        method:'POST',
-        headers: authFetchHeaders({'Content-Type':'application/json'}),
-        body: JSON.stringify(payload)
-      });
-      if (res.status === 401) { irParaSessaoEncerrada(); return; }
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.erro || 'Erro ao registrar troca.');
+      await apiJSON('/api/relatorios/trocas-toner', { method: 'POST', body: JSON.stringify(payload) });
       fecharModalTroca();
       carregarTrocasToner();
     } catch(e) {
@@ -771,12 +755,12 @@
   async function carregarDisponibilidade() {
     const div = document.getElementById('disponibilidade-content');
     try {
-      const dados = await fetchJSON('/api/relatorios/disponibilidade');
+      const dados = await apiJSON('/api/relatorios/disponibilidade');
       if (!dados.length) { div.innerHTML = '<div class="empty-state">Nenhuma impressora cadastrada.</div>'; return; }
       let html = '<p style="font-size:12px;color:var(--mt);margin:0 0 12px;line-height:1.5">Disponibilidade medida no expediente (segunda a sexta, hor&aacute;rio comercial), nos &uacute;ltimos 30 dias. Impressora desligada &agrave; noite, no fim de semana ou no almo&ccedil;o n&atilde;o conta como indispon&iacute;vel. O valor de 24h aparece como refer&ecirc;ncia.</p>';
       html += '<div class="tbl-wrap" style="margin-bottom:20px"><table><thead><tr><th>Impressora</th><th>IP</th><th>Localiza&ccedil;&atilde;o</th><th>No expediente (30d)</th><th>&Uacute;ltimo offline no expediente</th></tr></thead><tbody>';
       dados.forEach(d => {
-        const pct = d.uptime_pct != null ? d.uptime_pct :
+        const pct = d.uptime_pct != null ? Number(d.uptime_pct) :
           (d.total_checkins > 0 ? Math.round(100*d.checkins_online/d.total_checkins) : null);
         const badge = pct == null ? '<span class="badge-wn">Sem dados</span>'
           : pct >= 90 ? '<span class="badge-ok">' + pct + '%</span>'
@@ -784,39 +768,39 @@
           :             '<span class="badge-no">' + pct + '%</span>';
         const offline = d.ultimo_offline ? new Date(d.ultimo_offline).toLocaleString('pt-BR')
           : d.total_checkins > 0 ? '&mdash; sempre online' : '&mdash;';
-        html += '<tr><td><strong>' + escHTML(d.nome) + '</strong></td><td style="color:var(--accent)">' + escHTML(d.ip) + '</td><td>' + escHTML(d.localizacao||'—') + '</td><td>' + badge + ' <span style="font-size:11px;color:var(--mt)">(' + (d.total_checkins||0) + ' coletas' + (d.uptime_24h_pct != null ? ' · 24h: ' + d.uptime_24h_pct + '%' : '') + ')</span></td><td style="font-size:12px;color:var(--mt)">' + offline + '</td></tr>';
+        html += '<tr><td><strong>' + esc(d.nome) + '</strong></td><td style="color:var(--accent)">' + esc(d.ip) + '</td><td>' + esc(d.localizacao||'—') + '</td><td>' + badge + ' <span style="font-size:11px;color:var(--mt)">(' + Number(d.total_checkins||0) + ' coletas' + (d.uptime_24h_pct != null ? ' · 24h: ' + Number(d.uptime_24h_pct) + '%' : '') + ')</span></td><td style="font-size:12px;color:var(--mt)">' + offline + '</td></tr>';
       });
       html += '</tbody></table></div>';
       html += '<div class="chart-wrap"><div class="chart-title">Disponibilidade no expediente por impressora</div><div class="up-bar-wrap">';
       dados.forEach(d => {
-        const pct = d.uptime_pct != null ? d.uptime_pct :
+        const pct = d.uptime_pct != null ? Number(d.uptime_pct) :
           (d.total_checkins > 0 ? Math.round(100*d.checkins_online/d.total_checkins) : 0);
         const cls = pct >= 90 ? '' : pct >= 60 ? 'med' : 'low';
-        html += '<div class="up-row"><div class="up-label" title="' + escHTML(d.nome) + '">' + escHTML(d.nome) + '</div><div class="up-track"><div class="up-fill ' + cls + '" style="width:' + pct + '%"></div></div><div class="up-pct">' + (pct!=null?pct:'&mdash;') + '%</div></div>';
+        html += '<div class="up-row"><div class="up-label" title="' + esc(d.nome) + '">' + esc(d.nome) + '</div><div class="up-track"><div class="up-fill ' + cls + '" style="width:' + pct + '%"></div></div><div class="up-pct">' + (pct!=null?pct:'&mdash;') + '%</div></div>';
       });
       html += '</div></div>';
       div.innerHTML = html;
-    } catch(e) { div.innerHTML = '<div class="empty-state">Erro ao carregar dados.</div>'; }
+    } catch(e) { div.innerHTML = erroNaTela('Erro ao carregar dados.', e); }
   }
 
   async function carregarEstoque() {
     const tbody = document.getElementById('estoque-tbody');
     try {
-      const dados = await fetchJSON('/api/relatorios/estoque');
+      const dados = await apiJSON('/api/relatorios/estoque');
       if (!dados.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;color:var(--mt)">Estoque vazio.</td></tr>'; return; }
       tbody.innerHTML = dados.map(d => {
-        const dias  = d.dias_estimados;
+        const dias  = d.dias_estimados == null ? null : Number(d.dias_estimados);
         const badge = dias == null ? '<span class="badge-wn">Sem dados</span>'
           : dias > 90 ? '<span class="badge-ok">~' + dias + ' dias</span>'
           : dias > 30 ? '<span class="badge-wn">~' + dias + ' dias</span>'
           :             '<span class="badge-no">~' + dias + ' dias &#x26A0;</span>';
-        return '<tr><td><strong>' + escHTML(d.modelo) + '</strong></td><td>' + escHTML(d.insumo) + '</td><td>' + d.estoque_atual + ' un.</td><td>' + (d.consumo_dia_medio!=null ? d.consumo_dia_medio+'%/dia' : '<span style="color:var(--mt)">&mdash;</span>') + '</td><td>' + badge + '</td></tr>';
+        return '<tr><td><strong>' + esc(d.modelo) + '</strong></td><td>' + esc(d.insumo) + '</td><td>' + Number(d.estoque_atual) + ' un.</td><td>' + (d.consumo_dia_medio!=null ? Number(d.consumo_dia_medio)+'%/dia' : '<span style="color:var(--mt)">&mdash;</span>') + '</td><td>' + badge + '</td></tr>';
       }).join('');
-    } catch(e) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;color:var(--mt)">Erro ao carregar.</td></tr>'; }
+    } catch(e) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;color:var(--mt)">Erro ao carregar. ' + esc(e.message) + '</td></tr>'; }
   }
 
   async function fetchRelatorio(url) {
-    return fetchJSON(url);
+    return apiJSON(url);
   }
 
   function impressoraSelecionada() {
@@ -834,16 +818,6 @@
   function nomeImp(id) {
     const imp = impressoras.find(i => String(i.id) === String(id));
     return imp ? ((imp.fabricante || imp.nome || 'Impressora') + ' — ' + (imp.localizacao || imp.ip || '')) : 'Impressora';
-  }
-
-  function linha(cells) {
-    return '<tr>' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
-  }
-
-  function tabela(headers, rows) {
-    return '<table><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
-      (rows.length ? rows.join('') : '<tr><td colspan="' + headers.length + '">Sem dados para o período.</td></tr>') +
-      '</tbody></table>';
   }
 
   function corHex(nome) {
@@ -865,9 +839,9 @@
       const pct = Math.max(0, Math.min(100, Number(d.percentual_medio || 0)));
       const status = pct <= 10 ? 'critico' : pct <= 25 ? 'baixo' : 'ok';
       return '<div class="ink-card">' +
-        '<div class="ink-top"><span class="ink-dot" style="background:' + corHex(d.cor) + '"></span><strong>' + escHTML(d.cor) + '</strong><span class="ink-pct ' + status + '">' + pct + '%</span></div>' +
+        '<div class="ink-top"><span class="ink-dot" style="background:' + corHex(d.cor) + '"></span><strong>' + esc(d.cor) + '</strong><span class="ink-pct ' + status + '">' + pct + '%</span></div>' +
         '<div class="ink-track"><div class="ink-fill" style="width:' + pct + '%;background:' + corHex(d.cor) + '"></div></div>' +
-        '<div class="ink-meta">Última leitura: ' + escHTML(d.dia || '-') + '</div>' +
+        '<div class="ink-meta">Última leitura: ' + esc(d.dia || '-') + '</div>' +
       '</div>';
     }).join('');
     return cards ? '<div class="ink-grid">' + cards + '</div>' : '';
@@ -875,7 +849,7 @@
 
   function metricCards(items) {
     return '<div class="metric-grid">' + items.map(item =>
-      '<div class="metric-card ' + (item.cls || '') + '"><span>' + escHTML(item.label) + '</span><strong>' + item.value + '</strong></div>'
+      '<div class="metric-card ' + (item.cls || '') + '"><span>' + esc(item.label) + '</span><strong>' + esc(item.value) + '</strong></div>'
     ).join('') + '</div>';
   }
 
@@ -884,9 +858,9 @@
     return '<div class="hbar-list">' + items.map(item => {
       const raw = Math.max(0, Number(item.value || 0));
       const pct = Math.min(100, max ? (raw / max) * 100 : 0);
-      return '<div class="hbar-row"><div class="hbar-label"><strong>' + escHTML(item.label) + '</strong><span>' + escHTML(item.meta || '') + '</span></div>' +
+      return '<div class="hbar-row"><div class="hbar-label"><strong>' + esc(item.label) + '</strong><span>' + esc(item.meta || '') + '</span></div>' +
         '<div class="hbar-track"><div class="hbar-fill ' + (item.cls || '') + '" style="width:' + pct.toFixed(1) + '%;background:' + (item.color || '#FB6602') + '"></div></div>' +
-        '<b>' + escHTML(item.display ?? raw) + '</b></div>';
+        '<b>' + esc(item.display ?? raw) + '</b></div>';
     }).join('') + '</div>';
   }
 
@@ -904,10 +878,10 @@
       const y = top + plotH - bh;
       const label = String(d[labelKey] || '').slice(-10);
       return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="4" fill="' + (opts.color || '#FB6602') + '"/>' +
-        '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (top + plotH + 17) + '" text-anchor="middle">' + escHTML(label) + '</text>' +
+        '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (top + plotH + 17) + '" text-anchor="middle">' + esc(label) + '</text>' +
         (dados.length <= 18 ? '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (y - 5).toFixed(1) + '" text-anchor="middle">' + val.toLocaleString('pt-BR') + '</text>' : '');
     }).join('');
-    return '<div class="print-chart"><svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + escHTML(opts.title || 'Gráfico de barras') + '">' +
+    return '<div class="print-chart"><svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(opts.title || 'Gráfico de barras') + '">' +
       '<rect x="0" y="0" width="' + w + '" height="' + h + '" rx="8" fill="#ffffff"/>' +
       '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + (top + plotH) + '" stroke="#d1d5db"/>' +
       '<line x1="' + left + '" y1="' + (top + plotH) + '" x2="' + (left + plotW) + '" y2="' + (top + plotH) + '" stroke="#d1d5db"/>' +
@@ -944,7 +918,7 @@
     const resumo = contarTrocasToner(dados);
     const cards = resumo.itens.map(item =>
       '<div class="swap-card"><span class="ink-dot" style="background:' + corHex(item.cor) + '"></span>' +
-      '<div><strong>' + escHTML(item.cor) + '</strong><small>trocas estimadas no período</small></div>' +
+      '<div><strong>' + esc(item.cor) + '</strong><small>trocas estimadas no período</small></div>' +
       '<b>' + item.trocas + '</b></div>'
     ).join('');
     return '<div class="swap-summary"><div><span>Total de trocas estimadas</span><strong>' + resumo.total + '</strong></div>' +
@@ -974,9 +948,9 @@
       })));
       html += '<div class="swap-alerts">' + eventos.map(e => {
         const data = e.data ? new Date(String(e.data).replace(' ', 'T')).toLocaleString('pt-BR') : '-';
-        return '<div class="swap-alert"><div><strong>' + escHTML(e.nome || 'Impressora') + '</strong>' +
-          '<small>' + escHTML(e.localizacao || e.ip || '-') + ' | ' + data + '</small>' +
-          '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + escHTML(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + escHTML(e.cor || '-') + ': ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + escHTML(e.observacao) : '') + '</small></div>' +
+        return '<div class="swap-alert"><div><strong>' + esc(e.nome || 'Impressora') + '</strong>' +
+          '<small>' + esc(e.localizacao || e.ip || '-') + ' | ' + data + '</small>' +
+          '<small>' + (e.origem === 'manual' ? 'Registro real' + (e.usuario ? ' por ' + esc(e.usuario) : '') : 'Detectado automaticamente') + ' | ' + esc(e.cor || '-') + ': ' + (e.percentual_anterior == null ? '-' : Number(e.percentual_anterior) + '%') + ' para ' + (e.percentual_atual == null ? '-' : Number(e.percentual_atual) + '%') + (e.observacao ? ' | ' + esc(e.observacao) : '') + '</small></div>' +
           '<div class="swap-pill">' + (e.origem === 'manual' ? 'Real' : '+' + Number(e.diferenca || 0) + '%') + '</div></div>';
       }).join('') + '</div>';
     } else {
@@ -1001,10 +975,10 @@
       return '<polyline points="' + pts + '" fill="none" stroke="' + corHex(cor) + '" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
     }).join('');
     const legenda = cores.map((cor, i) =>
-      '<g transform="translate(' + (left + i * 140) + ',' + (h - 14) + ')"><circle cx="0" cy="-4" r="5" fill="' + corHex(cor) + '"/><text x="10" y="0">' + escHTML(cor) + '</text></g>'
+      '<g transform="translate(' + (left + i * 140) + ',' + (h - 14) + ')"><circle cx="0" cy="-4" r="5" fill="' + corHex(cor) + '"/><text x="10" y="0">' + esc(cor) + '</text></g>'
     ).join('');
     const labelsX = dias.filter((_, i) => i === 0 || i === dias.length - 1 || i === Math.floor(dias.length / 2))
-      .map(dia => '<text x="' + x(dias.indexOf(dia)).toFixed(1) + '" y="' + (h - 22) + '" text-anchor="middle">' + escHTML(dia.slice(5) || dia) + '</text>').join('');
+      .map(dia => '<text x="' + x(dias.indexOf(dia)).toFixed(1) + '" y="' + (h - 22) + '" text-anchor="middle">' + esc(dia.slice(5) || dia) + '</text>').join('');
     return '<div class="print-chart"><svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Gráfico de evolução dos suprimentos">' +
       '<rect x="0" y="0" width="' + w + '" height="' + h + '" rx="8" fill="#ffffff"/>' +
       '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + (top + plotH) + '" stroke="#d1d5db"/>' +
@@ -1053,11 +1027,11 @@
   function renderizarImpressao(win, titulo, secoes) {
     if (!win || win.closed) return;
     const data = new Date().toLocaleString('pt-BR');
-    const html = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + escHTML(titulo) + '</title>' +
+    const html = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + esc(titulo) + '</title>' +
       '<style>' + cssImpressao() + '</style>' +
       '</head><body><div class="sheet"><button class="print-btn-top" onclick="window.print()">Imprimir</button>' +
-      '<header class="report-head"><div class="kicker">Tinta Branca</div><h1>' + escHTML(titulo) + '</h1><div class="meta">Gerado em ' + data + '</div></header>' +
-      secoes.map(s => '<section class="section"><h2>' + escHTML(s.titulo) + '</h2>' + s.html + '</section>').join('') +
+      '<header class="report-head"><div class="kicker">Tinta Branca</div><h1>' + esc(titulo) + '</h1><div class="meta">Gerado em ' + data + '</div></header>' +
+      secoes.map(s => '<section class="section"><h2>' + esc(s.titulo) + '</h2>' + s.html + '</section>').join('') +
       '</div><script>window.addEventListener("load",()=>setTimeout(()=>window.print(),350));<\/script></body></html>';
     win.document.open();
     win.document.write(html);
@@ -1067,7 +1041,7 @@
   function renderizarErroImpressao(win, erro) {
     if (!win || win.closed) return;
     win.document.open();
-    win.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Erro ao gerar relatório</title><style>body{font-family:Arial,sans-serif;margin:28px;color:#111}.erro{border:1px solid #fecaca;background:#fef2f2;color:#991b1b;padding:16px;border-radius:8px}</style></head><body><div class="erro"><h1 style="font-size:18px;margin:0 0 8px">Não foi possível gerar o relatório.</h1><p style="margin:0">' + escHTML(erro?.message || erro || 'Erro inesperado.') + '</p></div></body></html>');
+    win.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Erro ao gerar relatório</title><style>body{font-family:Arial,sans-serif;margin:28px;color:#111}.erro{border:1px solid #fecaca;background:#fef2f2;color:#991b1b;padding:16px;border-radius:8px}</style></head><body><div class="erro"><h1 style="font-size:18px;margin:0 0 8px">Não foi possível gerar o relatório.</h1><p style="margin:0">' + esc(erro?.message || erro || 'Erro inesperado.') + '</p></div></body></html>');
     win.document.close();
   }
 
@@ -1114,17 +1088,7 @@
         tinta: Array.isArray(s.tinta) ? s.tinta : []
       }))
     };
-    const res = await fetch('/api/impressoras/' + id + '/imprimir', {
-      method: 'POST',
-      headers: authFetchHeaders({'Content-Type':'application/json'}),
-      body: JSON.stringify({ conteudo, relatorio })
-    });
-    if (res.status === 401) {
-      irParaSessaoEncerrada();
-      throw new Error('Sessão expirada. Faça login novamente.');
-    }
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json.erro || 'Falha ao enviar para a impressora.');
+    await apiJSON('/api/impressoras/' + id + '/imprimir', { method: 'POST', body: JSON.stringify({ conteudo, relatorio }) });
     alert('Relatório enviado para: ' + imp);
   }
 
@@ -1135,18 +1099,18 @@
     let html = metricCards([
       { label:'Status', value:rotuloSituacao(imp), cls:imp.online ? 'ok' : estaOffline(imp) ? 'no' : 'wn' },
       { label:'Páginas', value:imp.paginas_total != null ? Number(imp.paginas_total).toLocaleString('pt-BR') : '-' },
-      { label:'Material', value:escHTML(imp.material || '-') },
-      { label:'Tipo', value:escHTML(imp.tipo || '-') }
+      { label:'Material', value:imp.material || '-' },
+      { label:'Tipo', value:imp.tipo || '-' }
     ]);
     html += '<div class="profile-grid">' +
-      '<div><span>Fabricante</span><strong>' + escHTML(imp.nome || '-') + '</strong></div>' +
-      '<div><span>Modelo</span><strong>' + escHTML(imp.modelo || '-') + '</strong></div>' +
-      '<div><span>IP</span><strong>' + escHTML(enderecoImpressora(imp) || '-') + '</strong></div>' +
-      '<div><span>Nº de série</span><strong>' + escHTML(imp.numero_serie || '-') + '</strong></div>' +
-      '<div><span>Localização</span><strong>' + escHTML(imp.localizacao || '-') + '</strong></div>' +
+      '<div><span>Fabricante</span><strong>' + esc(imp.nome || '-') + '</strong></div>' +
+      '<div><span>Modelo</span><strong>' + esc(imp.modelo || '-') + '</strong></div>' +
+      '<div><span>IP</span><strong>' + esc(enderecoImpressora(imp) || '-') + '</strong></div>' +
+      '<div><span>Nº de série</span><strong>' + esc(imp.numero_serie || '-') + '</strong></div>' +
+      '<div><span>Localização</span><strong>' + esc(imp.localizacao || '-') + '</strong></div>' +
       '</div>';
     const sups = Array.isArray(imp.suprimentos) ? imp.suprimentos : [];
-    if (imp.leitura_suspeita) html += '<p><strong>Atenção:</strong> ' + escHTML(avisoLeituraSuspeita(imp)) + '</p>';
+    if (imp.leitura_suspeita) html += '<p><strong>Atenção:</strong> ' + esc(avisoLeituraSuspeita(imp)) + '</p>';
     if (sups.length) {
       html += barrasHorizontais(sups.map(s => ({
         label: s.nome,
@@ -1155,7 +1119,7 @@
         color: corHex(s.nome)
       })), { max:100 });
     } else {
-      html += '<p>' + escHTML(motivoSemDados(imp)) + '</p>';
+      html += '<p>' + esc(motivoSemDados(imp)) + '</p>';
     }
     return { titulo:'Ficha técnica — ' + nomeImp(id), html };
   }
@@ -1190,7 +1154,7 @@
     const media = dados.length ? Math.round(total / dados.length) : 0;
     const pico = dados.length ? Math.max(...dados.map(d => Number(d.paginas_impressas || 0))) : 0;
     let html = metricCards([
-      { label:'Período', value:escHTML(periodoPaginas) },
+      { label:'Período', value:periodoPaginas },
       { label:'Total impresso', value:total.toLocaleString('pt-BR') },
       { label:'Média', value:media.toLocaleString('pt-BR') },
       { label:'Pico', value:pico.toLocaleString('pt-BR') }
@@ -1403,11 +1367,11 @@
       graficos.forEach(g => g.destroy()); graficos = [];
       div.innerHTML = '<div class="empty-state">Carregando impress&otilde;es por setor...</div>';
       try {
-        const json = await fetchJSON('/api/relatorios/impressoes-setor?dias=' + dias);
+        const json = await apiJSON('/api/relatorios/impressoes-setor?dias=' + dias);
         desenhar(div, json);
       } catch (e) {
         console.error(e);
-        div.innerHTML = '<div class="empty-state">Erro ao carregar impress&otilde;es por setor.</div>';
+        div.innerHTML = erroNaTela('Erro ao carregar impress&otilde;es por setor.', e);
       }
     }
 
@@ -1422,9 +1386,9 @@
       const pot = Math.pow(10, Math.floor(Math.log10(maior)));
       const max = [1, 2, 5, 10].map(m => m * pot).find(v => v >= maior);
       div.innerHTML = '<div class="set-grade">' + setores.map((s, i) =>
-        '<div class="set-q"><h3>' + escHTML(s.setor) + '<span>' + fmt(s.total) + '</span></h3>' +
+        '<div class="set-q"><h3>' + esc(s.setor) + '<span>' + fmt(s.total) + '</span></h3>' +
         '<div class="set-sub">p&aacute;ginas em ' + dias + ' dias &middot; m&eacute;dia ' + fmt(s.media_dia_util) + ' por dia &uacute;til</div>' +
-        '<div class="set-cv"><canvas id="setCv' + i + '" role="img" aria-label="' + escHTML(s.setor) + ': ' + fmt(s.total) + ' p&aacute;ginas"></canvas></div></div>'
+        '<div class="set-cv"><canvas id="setCv' + i + '" role="img" aria-label="' + esc(s.setor) + ': ' + fmt(s.total) + ' p&aacute;ginas"></canvas></div></div>'
       ).join('') + '</div>';
       const grade = getComputedStyle(document.documentElement).getPropertyValue('--bd').trim() || '#E2E4E8';
       setores.forEach((s, i) => {
@@ -1454,9 +1418,12 @@
     return { abrir() { if (!carregado) { carregado = true; carregar(); } } };
   })();
 
+  // Tipo fixo no blob: o documento só abre como imagem ou no leitor de PDF, nunca como página.
+  // (sandbox="" no iframe não serve: o Chrome bloqueia o leitor de PDF dentro dele.)
+  const tipoDoArquivo = tipo => String(tipo).toLowerCase() === 'jpg' ? 'image/jpeg' : 'application/pdf';
+
   const ConteudoImpressoes = (() => {
     const $ = id => document.getElementById(id);
-    const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
     let iniciado = false;
     let dias = 7, busca = '', setor = null, usuario = null, registros = [], selecionado = null;
     let urlAtual = null, reqSet = 0, reqLista = 0, reqArq = 0, debounce = null;
@@ -1487,15 +1454,14 @@
     async function carregarSetores() {
       const box = $('imcSetores'), minha = ++reqSet;
       try {
-        const r = await fetch('/api/impressoes/setores?dias=' + dias, { headers: authHeaders() });
-        const j = await r.json().catch(() => null);
+        const j = await apiJSON('/api/impressoes/setores?dias=' + dias);
         if (minha !== reqSet) return;
-        if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
         box.innerHTML = j.map(s => `
           <button type="button" class="imc-setor" data-setor="${esc(s.setor)}" aria-pressed="${setor === s.setor && !usuario}"><span>${esc(s.setor)}</span>${contagem(s)}</button>
           ${s.pessoas.map(p => `<button type="button" class="imc-pessoa" data-setor="${esc(s.setor)}" data-usuario="${esc(p.usuario)}" aria-pressed="${setor === s.setor && usuario === p.usuario}"><span>${esc(p.usuario)}</span>${contagem(p)}</button>`).join('')}
         `).join('') || '<p class="imc-vazio">Nenhuma impressão capturada neste período.</p>';
       } catch (e) {
+        if (minha !== reqSet) return;
         console.error(e);
         box.innerHTML = `<p class="imc-vazio erro">${esc(e.message)}</p>`;
       }
@@ -1508,16 +1474,15 @@
       if (usuario) p.set('usuario', usuario);
       if (busca) p.set('busca', busca);
       try {
-        const r = await fetch('/api/impressoes?' + p, { headers: authHeaders() });
-        const j = await r.json().catch(() => null);
+        const j = await apiJSON('/api/impressoes?' + p);
         if (minha !== reqLista) return;
-        if (!r.ok || !j) throw new Error((j && j.erro) || 'O servidor não respondeu corretamente (HTTP ' + r.status + '). Tente novamente.');
         registros = j.registros;
         $('imcLimite').hidden = !j.truncado;
         renderQuedas(j.quedas);
         if (!registros.some(x => x.id === selecionado)) { selecionado = null; reqArq++; liberarArquivo(); renderVisorVazio(); }
         renderLista();
       } catch (e) {
+        if (minha !== reqLista) return;
         console.error(e);
         box.innerHTML = `<p class="imc-vazio erro">${esc(e.message)}</p>`;
       }
@@ -1550,12 +1515,12 @@
       if (!total) { renderVisorVazio('Conteúdo indisponível para esta impressão.'); avisar('Conteúdo indisponível para esta impressão.'); return; }
       renderVisorVazio('Carregando…'); avisar('Carregando…');
       try {
-        const r = await fetch(`/api/impressoes/${encodeURIComponent(id)}/arquivo/${n}`, { headers: authHeaders() });
+        const r = await apiFetch(`/api/impressoes/${encodeURIComponent(id)}/arquivo/${n}`);
         if (!r.ok) throw new Error(r.status === 404 ? 'Arquivo não encontrado.' : 'Erro ao carregar o arquivo (HTTP ' + r.status + ').');
-        const blob = await r.blob();
+        const blob = new Blob([await r.arrayBuffer()], { type: tipoDoArquivo(x.tipo) });
         if (minha !== reqArq) return;
         urlAtual = URL.createObjectURL(blob);
-        const jpg = String(x.tipo).toLowerCase() === 'jpg';
+        const jpg = blob.type === 'image/jpeg';
         visor.innerHTML = `
           <div class="imc-barra"><b>${esc(x.documento)}</b>
             ${jpg && total > 1 ? `<span style="margin-left:auto"></span><button type="button" id="imcAnt" aria-label="Página anterior" ${n <= 1 ? 'disabled' : ''}>◀</button><span>Página ${n} de ${total}</span><button type="button" id="imcProx" aria-label="Próxima página" ${n >= total ? 'disabled' : ''}>▶</button>` : ''}

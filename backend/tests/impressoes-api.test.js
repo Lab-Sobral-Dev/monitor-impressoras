@@ -130,6 +130,7 @@ describe('arquivo', () => {
         expect(res.headers['content-type']).toMatch(/application\/pdf/);
         expect(res.headers['content-disposition']).toMatch(/^inline/);
         expect(res.headers['cache-control']).toBe('private, no-store');
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
         expect(res.body.equals(PDF)).toBe(true);
     });
 

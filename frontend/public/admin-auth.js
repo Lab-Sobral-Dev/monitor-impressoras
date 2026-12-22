@@ -11,6 +11,11 @@
   }
 })();
 
+// Texto para dentro de HTML (conteúdo ou atributo entre aspas). Único esc() do sistema.
+function esc(t) {
+  return String(t ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[m]);
+}
+
 // Impressora conectada via USB: sem IP e sem monitoramento pela rede.
 // Não conta como online nem como offline.
 function ehUSB(p) {
@@ -34,18 +39,6 @@ function estaOffline(p) {
 
 function semLeituraSNMP(p) {
   return situacaoImpressora(p) === 'sem_leitura';
-}
-
-// Rótulos opcionais permitem cada tela manter o próprio vocabulário (ex.: CONECTADO)
-function seloSituacao(p, rotulos = {}) {
-  const selos = {
-    online:      ['on',   rotulos.online  || '● ONLINE'],
-    sem_leitura: ['warn', '● SEM LEITURA'],
-    offline:     ['off',  rotulos.offline || '● OFFLINE'],
-    usb:         ['usb',  'USB']
-  };
-  const [cls, texto] = selos[situacaoImpressora(p)];
-  return `<div class="sbadge ${cls}" title="${motivoSemDados(p)}">${texto}</div>`;
 }
 
 function rotuloSituacao(p) {
@@ -127,9 +120,9 @@ function linhaEstoque(p) {
   if (!cores.length || ehUSB(p)) return '';
   const itens = cores.map(cor => {
     const qtd = estoqueDaCor(p, cor);
-    return `<span class="${qtd === 0 ? 'est-zero' : ''}">${cor} ${qtd}</span>`;
+    return `<span class="${qtd === 0 ? 'est-zero' : ''}">${esc(cor)} ${qtd}</span>`;
   });
-  return `<div class="linha-estoque" title="Grupo do estoque: ${p.estoque_modelo_efetivo || ''}">📦 Estoque: ${itens.join(' · ')}</div>`;
+  return `<div class="linha-estoque" title="Grupo do estoque: ${esc(p.estoque_modelo_efetivo)}">📦 Estoque: ${itens.join(' · ')}</div>`;
 }
 
 // Cores acabando (≤15% ou previsão ≤7 dias) sem nenhuma unidade para repor
@@ -159,6 +152,26 @@ function authHeaders() {
   const t = getToken();
   const base = { 'Content-Type': 'application/json' };
   return t ? { ...base, 'Authorization': 'Bearer ' + t.token } : base;
+}
+
+// Acesso à API usado por todas as telas: manda a sessão e, se ela acabou (401), leva à
+// tela de sessão encerrada.
+async function apiFetch(url, opcoes = {}) {
+  const r = await fetch(url, { ...opcoes, headers: { ...authHeaders(), ...opcoes.headers } });
+  if (r.status === 401) {
+    logout();
+    throw new Error('Sessão encerrada. Abra o sistema novamente pelo Gestão.');
+  }
+  return r;
+}
+
+// Igual, já com o corpo em JSON (null no 204). Erro vira exceção com a mensagem do servidor.
+async function apiJSON(url, opcoes) {
+  const r = await apiFetch(url, opcoes);
+  if (r.status === 204) return null;
+  const corpo = await r.json().catch(() => null);
+  if (!r.ok || corpo === null) throw new Error(corpo?.erro || `O servidor não respondeu corretamente (HTTP ${r.status}). Tente novamente.`);
+  return corpo;
 }
 
 function hasPermission(perm) {
@@ -253,9 +266,7 @@ async function atualizarContadorNotificacoes(qtd) {
   if (!el) return;
   if (qtd === undefined) {
     try {
-      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
-      if (!r.ok) return;
-      qtd = (await r.json()).nao_lidas || 0;
+      qtd = (await apiJSON('/api/notificacoes')).nao_lidas || 0;
     } catch { return; }
   }
   el.textContent = qtd;

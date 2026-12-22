@@ -35,7 +35,6 @@
 <script>
   setActiveNav();
 
-  const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
   const $ = id => document.getElementById(id);
   const ATUALIZAR_MS = 30000, CACHE_EXTRA_MS = 5 * 60000;
   let dados = [], notifs = [], selecionada = Number(location.hash.slice(1)) || null, filtro = 'todas', timer = null, erroCarga = false;
@@ -292,9 +291,7 @@
     if (atual && (atual.carregando || Date.now() - atual.em < CACHE_EXTRA_MS)) return;
     mapa.set(id, { ...(atual || {}), carregando: true });
     try {
-      const r = await fetch(url, { headers: authHeaders() });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      mapa.set(id, { em: Date.now(), valor: extrair(await r.json()) });
+      mapa.set(id, { em: Date.now(), valor: extrair(await apiJSON(url)) });
     } catch (e) {
       console.error(e);
       mapa.set(id, { ...(temValor(atual) ? { valor: atual.valor } : {}), em: Date.now(), erro: true });
@@ -318,9 +315,7 @@
     const bt = $('btLer');
     if (bt && forcar) { bt.disabled = true; bt.textContent = 'Lendo…'; }
     try {
-      const res = await fetch('/api/dashboard' + (forcar ? '?atualizar=1' : ''), { headers: authHeaders() });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const j = await res.json();
+      const j = await apiJSON('/api/dashboard' + (forcar ? '?atualizar=1' : ''));
       if (!Array.isArray(j)) throw new Error('Resposta inesperada do servidor');
       dados = j; erroCarga = false;
       if (forcar) contadores.delete(selecionada);
@@ -336,9 +331,7 @@
 
   async function carregarNotificacoes() {
     try {
-      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
-      if (!r.ok) return;
-      const j = await r.json();
+      const j = await apiJSON('/api/notificacoes');
       notifs = j.notificacoes || [];
       atualizarContadorNotificacoes(j.nao_lidas || 0);
       renderDetalhe();

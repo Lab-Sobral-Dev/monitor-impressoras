@@ -49,9 +49,9 @@
 <script>
   setActiveNav();
 
-  const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
   let lista = [], filtro = 'todas', selecionada = location.hash.slice(1) || null, timer = null;
   const GRAV = { alta: 'Alta', media: 'Média', info: 'Informação' };
+  const classeGrav = n => Object.hasOwn(GRAV, n.gravidade) ? n.gravidade : 'info'; // vai em class=""
   const EMAIL = {
     enviado: 'Também enviada por e-mail.',
     pendente: 'O e-mail está na fila de envio do Zabbix.',
@@ -97,7 +97,7 @@
 
     const vis = visiveis();
     document.getElementById('itens').innerHTML = vis.map(n => `
-      <button type="button" class="item ${n.situacao === 'resolvida' ? 'ok' : n.gravidade} ${n.lida ? '' : 'nova'}" role="option" data-id="${esc(n.id)}" aria-selected="${n.id === selecionada}">
+      <button type="button" class="item ${n.situacao === 'resolvida' ? 'ok' : classeGrav(n)} ${n.lida ? '' : 'nova'}" role="option" data-id="${esc(n.id)}" aria-selected="${n.id === selecionada}">
         <span class="ponto" aria-hidden="true"></span>
         <span><b>${esc(n.titulo)}</b><small>${esc(origem(n))}</small></span>
         <span class="min">${quando(n.inicio)}</span>
@@ -113,7 +113,7 @@
     det.innerHTML = `
       <div class="det-topo">
         <div><h1>${esc(n.titulo)}</h1><div class="sub">${completo(n.inicio)} · ${esc(origem(n))}</div></div>
-        <span class="estado ${n.situacao === 'ativa' ? n.gravidade : 'ok'}">${n.pendente ? 'Pendente' : n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>
+        <span class="estado ${n.situacao === 'ativa' ? classeGrav(n) : 'ok'}">${n.pendente ? 'Pendente' : n.situacao === 'ativa' ? 'Ativa' : 'Resolvida'}</span>
       </div>
       <div class="msg">
         <div class="de">${EMAIL[n.email] || 'Sem e-mail para esta notificação (problemas anteriores à regra de alertas não geram e-mail).'}</div>
@@ -127,7 +127,7 @@
           <dt>${n.situacao === 'ativa' ? 'Aberta há' : 'Resolvida em'}</dt><dd>${n.situacao === 'ativa' ? duracao(n.inicio) : `${completo(n.resolvida_em)} (durou ${duracao(n.inicio, n.resolvida_em)})`}</dd>
         </dl>
         <div class="acoes">
-          ${imp ? `<a class="bt pri" href="admin.html#${imp.id}">Ver impressora</a>` : ''}
+          ${imp ? `<a class="bt pri" href="admin.html#${Number(imp.id)}">Ver impressora</a>` : ''}
           ${n.lida ? '' : '<button type="button" class="bt" id="btLida">Marcar como lida</button>'}
         </div>
       </div>`;
@@ -136,19 +136,22 @@
 
   async function marcarLidas(ids, todas = false) {
     try {
-      const r = await fetch('/api/notificacoes/lidas', { method: 'POST', headers: authHeaders(), body: JSON.stringify(todas ? { todas: true } : { ids }) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      await apiFetch('/api/notificacoes/lidas', { method: 'POST', body: JSON.stringify(todas ? { todas: true } : { ids }) })
+        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); });
       lista.forEach(n => { if (todas || ids.includes(n.id)) n.lida = true; });
       render();
-    } catch (e) { console.error('Não foi possível marcar como lida:', e); }
+    } catch (e) {
+      console.error(e);
+      render();
+      const aviso = document.getElementById('avisoTopo');
+      aviso.textContent = 'Não foi possível marcar como lida. Tente novamente.'; aviso.hidden = false;
+    }
   }
 
   async function carregar() {
     const itens = document.getElementById('itens'), aviso = document.getElementById('avisoTopo');
     try {
-      const r = await fetch('/api/notificacoes', { headers: authHeaders() });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.erro || 'HTTP ' + r.status);
+      const j = await apiJSON('/api/notificacoes');
       if (!j.configurado) {
         itens.innerHTML = '<p class="vazio">A ligação com o Zabbix ainda não foi configurada no servidor.</p>';
         document.getElementById('det').innerHTML = `<div class="msg"><h2 style="font-size:17px;margin-bottom:8px">Falta configurar o Zabbix</h2>

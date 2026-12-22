@@ -78,6 +78,7 @@
     </table>
   </div>
 
+  <div id="novoUsuario">
   <div class="section-title">➕ Novo Usuário</div>
   <div class="form-card">
     <div class="fgrid">
@@ -96,6 +97,7 @@
     <div class="perm-editor" id="permsNovo"></div>
     <div id="uMsg" style="font-size:12px;margin:8px 0;min-height:18px"></div>
     <button class="btn-add" onclick="criarUsuario()">+ Criar Usuário</button>
+  </div>
   </div>
   </main>
 </div>
@@ -232,12 +234,12 @@
     const perms = Array.isArray(u.permissoes) ? u.permissoes : [];
     document.getElementById('acessoContent').innerHTML = `
       <div class="access-grid">
-        <div class="access-item"><div class="access-label">Nome</div><div class="access-value">${escHTML(u.nome)}</div></div>
-        <div class="access-item"><div class="access-label">Login</div><div class="access-value">${escHTML(u.usuario)}</div></div>
+        <div class="access-item"><div class="access-label">Nome</div><div class="access-value">${esc(u.nome)}</div></div>
+        <div class="access-item"><div class="access-label">Login</div><div class="access-value">${esc(u.usuario)}</div></div>
         <div class="access-item"><div class="access-label">Status</div><div class="access-value">${status}</div></div>
         <div class="access-item"><div class="access-label">Perfil</div><div class="access-value">${u.perfil === 'admin' ? 'Administrador' : 'Operador'}</div></div>
-        <div class="access-item"><div class="access-label">Criado em</div><div class="access-value">${fmtData(u.criado_em, true)}</div></div>
-        <div class="access-item"><div class="access-label">Último login</div><div class="access-value">${fmtData(u.ultimo_login, true)}</div></div>
+        <div class="access-item"><div class="access-label">Criado em</div><div class="access-value">${esc(fmtData(u.criado_em, true))}</div></div>
+        <div class="access-item"><div class="access-label">Último login</div><div class="access-value">${esc(fmtData(u.ultimo_login, true))}</div></div>
       </div>
       <div class="section-title" style="margin-top:18px">Editar permissões</div>
       <select id="acessoPerfil" onchange="togglePermEditor('acesso')" style="width:100%;background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:8px;padding:10px">
@@ -256,7 +258,7 @@
     document.getElementById('modalAcesso').classList.add('open');
   }
 
-  // Só administrador cria ou promove administrador (o servidor também confere)
+  // Só administrador promove a administrador (o servidor também confere)
   function souAdmin() {
     try { return JSON.parse(sessionStorage.getItem('ic_token') || 'null')?.perfil === 'admin'; } catch { return false; }
   }
@@ -272,33 +274,24 @@
     const corpo = { perfil, permissoes };
     const caixa = document.getElementById('acessoVerImpressoes');
     if (caixa && !caixa.disabled) corpo.ver_impressoes = caixa.checked;
-    const res = await fetch('/api/usuarios/' + _acessoUserId, {
-      method:'PUT',
-      headers:authHeaders(),
-      body:JSON.stringify(corpo)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) { showToast(json.erro || 'Erro ao salvar permissões.', true); return; }
+    try {
+      await apiJSON('/api/usuarios/' + _acessoUserId, { method: 'PUT', body: JSON.stringify(corpo) });
+    } catch (e) { showToast(e.message, true); return; }
     showToast('Permissões atualizadas.');
     document.getElementById('modalAcesso').classList.remove('open');
     carregarUsuarios();
   }
 
-  function escHTML(s) {
-    return String(s ?? '').replace(/[&<>"']/g,
-      m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
-  }
-
   async function carregarUsuarios() {
-    const res  = await fetch('/api/usuarios', { headers: authHeaders() });
-    const rows = res.ok ? await res.json() : [];
+    let rows = [], erro = null;
+    try { rows = await apiJSON('/api/usuarios'); } catch (e) { erro = e.message; }
     _usuariosCache = rows;
     const body = document.getElementById('usuariosBody');
     body.replaceChildren();
     if (!rows.length) {
       const tr = document.createElement('tr'); const td = document.createElement('td');
       td.colSpan = 6; td.style.cssText = 'text-align:center;color:var(--mt);padding:24px';
-      td.textContent = 'Nenhum usuário cadastrado.'; tr.appendChild(td); body.appendChild(tr);
+      td.textContent = erro ? 'Erro ao carregar os usuários. ' + erro : 'Nenhum usuário cadastrado.'; tr.appendChild(td); body.appendChild(tr);
       return;
     }
     rows.forEach(u => body.appendChild(criarLinhaUsuario(u)));
@@ -313,43 +306,35 @@
     msg.style.color = 'var(--no)'; msg.textContent = '';
     if (!nome || !usuario) { msg.textContent = 'Preencha nome e usuário.'; return; }
     try {
-      const res  = await fetch('/api/usuarios', {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ nome, usuario, perfil, permissoes })
-      });
-      const json = await res.json();
-      if (!res.ok) { msg.textContent = json.erro || 'Erro ao criar usuário.'; return; }
+      await apiJSON('/api/usuarios', { method: 'POST', body: JSON.stringify({ nome, usuario, perfil, permissoes }) });
       document.getElementById('uNome').value = '';
       document.getElementById('uUsuario').value = '';
-      document.getElementById('uPerfil').value = souAdmin() ? 'admin' : 'operador';
+      document.getElementById('uPerfil').value = 'admin';
       togglePermEditor('novo');
       msg.style.color = 'var(--ok)'; msg.textContent = '✓ Usuário criado com sucesso!';
       carregarUsuarios();
       setTimeout(() => { msg.textContent = ''; }, 3000);
-    } catch { msg.textContent = 'Erro de conexão.'; }
+    } catch (e) { msg.textContent = e.message; }
   }
 
   async function toggleUsuario(id, ativo) {
-    await fetch('/api/usuarios/' + id, {
-      method: 'PUT', headers: authHeaders(),
-      body: JSON.stringify({ ativo: !ativo })
-    });
+    try {
+      await apiJSON('/api/usuarios/' + id, { method: 'PUT', body: JSON.stringify({ ativo: !ativo }) });
+    } catch (e) { showToast(e.message, true); }
     carregarUsuarios();
   }
 
   async function removerUsuario(id) {
     confirmar('Remover usuário', 'Esta ação não pode ser desfeita.', async () => {
-      const res = await fetch('/api/usuarios/' + id, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const j = await res.json(); showToast(j.erro || 'Erro ao remover.', true); return; }
+      try {
+        await apiJSON('/api/usuarios/' + id, { method: 'DELETE' });
+      } catch (e) { showToast(e.message, true); return; }
       carregarUsuarios();
     });
   }
 
-  if (!souAdmin()) {
-    document.querySelector('#uPerfil option[value="admin"]')?.remove();
-    document.getElementById('uPerfil').value = 'operador';
-    togglePermEditor('novo');
-  }
+  // Só administrador cadastra contas (o servidor também confere)
+  if (!souAdmin()) document.getElementById('novoUsuario').remove();
   carregarUsuarios();
 </script>
 </body>

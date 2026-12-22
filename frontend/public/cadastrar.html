@@ -172,9 +172,7 @@
     showMsg('', '');
 
     try {
-      const res = await fetch(`/api/descobrir?ip=${encodeURIComponent(ip)}`, { headers: authHeaders() });
-      if (!res.ok) { showMsg('Erro ao consultar o dispositivo.', 'err'); return; }
-      const data = await res.json();
+      const data = await apiJSON(`/api/descobrir?ip=${encodeURIComponent(ip)}`);
 
       setSelect('nome',     data.fabricante);
       setSelect('material', data.material);
@@ -186,8 +184,8 @@
       avisoOffline.style.display = data.online ? 'none' : 'block';
       camposExtra.style.display  = 'block';
       document.querySelector('[name="localizacao"]').focus();
-    } catch {
-      showMsg('Erro ao consultar o dispositivo. Tente novamente.', 'err');
+    } catch (e) {
+      showMsg('Erro ao consultar o dispositivo. ' + e.message, 'err');
     } finally {
       buscarBtn.disabled = false;
       buscarBtn.textContent = '🔍 Buscar';
@@ -214,22 +212,13 @@
     showMsg('', '');
 
     try {
-      const res = await fetch('/api/impressoras', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify(data)
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        showMsg(err.erro || 'Erro ao cadastrar impressora.', 'err');
-        return;
-      }
+      await apiJSON('/api/impressoras', { method: 'POST', body: JSON.stringify(data) });
       form.reset();
       atualizarConexao();
       showMsg('✓ Impressora cadastrada com sucesso!', 'ok');
       setTimeout(() => showMsg('', ''), 4000);
-    } catch {
-      showMsg('Erro ao cadastrar impressora. Tente novamente.', 'err');
+    } catch (e) {
+      showMsg(e.message || 'Erro ao cadastrar impressora.', 'err');
     } finally {
       btn.disabled = false; btn.textContent = '+ Registrar Equipamento';
     }

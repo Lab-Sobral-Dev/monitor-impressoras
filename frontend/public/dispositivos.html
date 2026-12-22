@@ -119,7 +119,6 @@
 <script>
   initUserLabel(); initClock(); setActiveNav();
 
-  const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
 
   let todosImps = [];
   let _confirmCb = null;
@@ -150,8 +149,7 @@
   });
 
   // Grupos existentes no estoque, para sugerir no campo "Suprimento no estoque"
-  fetch('/api/estoque/modelos', { headers: authHeaders() })
-    .then(r => r.ok ? r.json() : [])
+  apiJSON('/api/estoque/modelos')
     .then(modelos => {
       document.getElementById('listaEstoque').innerHTML = modelos.map(m => `<option value="${esc(m)}"></option>`).join('');
     })
@@ -160,15 +158,14 @@
   async function carregar() {
     document.getElementById('loader').classList.add('show');
     try {
-      const res = await fetch('/api/impressoras', { headers: authHeaders() });
-      todosImps = await res.json();
+      todosImps = await apiJSON('/api/impressoras');
       renderizar(todosImps);
       // Vindo da ficha da impressora ("Editar cadastro"): abre a edição direto
       const editar = new URLSearchParams(location.search).get('editar');
       if (editar) document.querySelector(`.btn-edit[data-id="${CSS.escape(editar)}"]`)?.click();
-    } catch {
+    } catch (e) {
       document.getElementById('deviceBody').innerHTML =
-        '<tr><td colspan="6" style="text-align:center;color:var(--no);padding:24px">Erro ao carregar dados.</td></tr>';
+        `<tr><td colspan="6" style="text-align:center;color:var(--no);padding:24px">Erro ao carregar as impressoras. ${esc(e.message)}</td></tr>`;
     } finally { document.getElementById('loader').classList.remove('show'); }
   }
 
@@ -194,9 +191,9 @@
         <td>${esc(p.localizacao||'---')}</td>
         <td style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${ehUSB(p) ? '' : `<a class="btn-tinta" href="http://${esc(p.ip)}" target="_blank" rel="noopener">🔗 Interface</a>
-          <button class="btn-print" data-id="${p.id}" data-nome="${esc(p.modelo||'Impressora')}" onclick="abrirImpressao(this)">▶ Imprimir</button>`}
-          <button class="btn-edit" data-id="${p.id}" data-fab="${esc(p.fabricante||'')}" data-mod="${esc(p.modelo||'')}" data-ip="${esc(p.ip||'')}" data-conexao="${esc(p.conexao||'rede')}" data-estoque="${esc(p.estoque_modelo||'')}" data-serie="${esc(p.numero_serie||'')}" data-loc="${esc(p.localizacao||'')}" data-tipo="${esc(p.tipo||'Colorido')}" data-material="${esc(p.material||'Toner')}" data-comunidade="${esc(p.comunidade||'')}" onclick="abrirEdicao(this)">✏️ Editar</button>
-          <button class="btn-del" onclick="del(${p.id})">✕</button>
+          <button class="btn-print" data-id="${Number(p.id)}" data-nome="${esc(p.modelo||'Impressora')}" onclick="abrirImpressao(this)">▶ Imprimir</button>`}
+          <button class="btn-edit" data-id="${Number(p.id)}" data-fab="${esc(p.fabricante||'')}" data-mod="${esc(p.modelo||'')}" data-ip="${esc(p.ip||'')}" data-conexao="${esc(p.conexao||'rede')}" data-estoque="${esc(p.estoque_modelo||'')}" data-serie="${esc(p.numero_serie||'')}" data-loc="${esc(p.localizacao||'')}" data-tipo="${esc(p.tipo||'Colorido')}" data-material="${esc(p.material||'Toner')}" data-comunidade="${esc(p.comunidade||'')}" onclick="abrirEdicao(this)">✏️ Editar</button>
+          <button class="btn-del" onclick="del(${Number(p.id)})">✕</button>
         </td>
       </tr>`).join('');
   }
@@ -242,12 +239,10 @@
     if (conexao === 'rede' && !ip) { showToast('Preencha o IP ou escolha conexão USB', true); return; }
     if (!modelo) { showToast('Preencha o Modelo/Setor', true); return; }
     try {
-      const res = await fetch(`/api/impressoras/${id}`, {
-        method: 'PUT', headers: authHeaders(),
+      await apiJSON(`/api/impressoras/${id}`, {
+        method: 'PUT',
         body: JSON.stringify({ nome: fabricante, modelo, ip, localizacao, numero_serie, conexao, estoque_modelo, tipo, material, comunidade })
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.erro);
       document.getElementById('modalEdit').classList.remove('open');
       showToast('Impressora atualizada!'); carregar();
     } catch (e) { showToast(e.message || 'Erro ao salvar edição!', true); }
@@ -258,8 +253,7 @@
     const nome = imp ? `${imp.modelo}${imp.localizacao ? ' (' + imp.localizacao + ')' : ''}` : 'esta impressora';
     confirmar('Remover impressora', `Remover ${nome} e todo o histórico dela? Esta ação não pode ser desfeita.`, async () => {
       try {
-        const res = await fetch(`/api/impressoras/${id}`, { method: 'DELETE', headers: authHeaders() });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).erro);
+        await apiJSON(`/api/impressoras/${id}`, { method: 'DELETE' });
         showToast('Impressora removida');
       } catch (e) { showToast(e.message || 'Erro ao remover impressora!', true); }
       carregar();
@@ -279,12 +273,10 @@
     const conteudo = document.getElementById('printConteudo').value.trim();
     if (!conteudo) { showToast('Digite algo para imprimir!', true); return; }
     try {
-      const res  = await fetch(`/api/impressoras/${id}/imprimir`, {
-        method: 'POST', headers: authHeaders(),
+      const json = await apiJSON(`/api/impressoras/${id}/imprimir`, {
+        method: 'POST',
         body: JSON.stringify({ conteudo })
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.erro);
       document.getElementById('modalPrint').classList.remove('open');
       showToast(json.aviso ? 'Impressão enviada — ' + json.aviso : 'Impressão enviada!');
     } catch(e) { showToast('Erro: ' + (e.message||'desconhecido'), true); }

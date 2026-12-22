@@ -90,7 +90,6 @@
   const unlockedGroups = {};
   let _confirmCb = null;
 
-  const esc = t => String(t ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[m]);
 
   function showToast(msg, erro = false) {
     const t = document.getElementById('toast');
@@ -160,12 +159,10 @@
     const span = card.querySelector('.val');
     card.querySelectorAll('.btn-q').forEach(b => b.disabled = true);
     try {
-      const res = await fetch('/api/estoque/ajuste', {
-        method: 'POST', headers: authHeaders(),
+      const json = await apiJSON('/api/estoque/ajuste', {
+        method: 'POST',
         body: JSON.stringify({ modelo, insumo, delta, estado: 'Novo' })
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.erro);
       span.textContent = json.quantidade;
       card.classList.toggle('zerado', json.quantidade === 0);
       card.title = json.quantidade === 0 ? 'Sem unidades em estoque' : '';
@@ -201,15 +198,11 @@
 
   async function confirmarZerar() {
     try {
-      const res = await fetch('/api/estoque/zerar', {
-        method: 'POST', headers: authHeaders(), body: JSON.stringify({ confirmacao: 'ZERAR' })
-      });
-      if (!res.ok) throw new Error();
-      const json = await res.json();
+      const json = await apiJSON('/api/estoque/zerar', { method: 'POST', body: JSON.stringify({ confirmacao: 'ZERAR' }) });
       document.getElementById('modalZerar').classList.remove('open');
       showToast(`Estoque zerado (${json.zerados} itens)`);
       carregar();
-    } catch { showToast('Erro ao zerar o estoque!', true); }
+    } catch (e) { showToast('Erro ao zerar o estoque: ' + e.message, true); }
   }
 
   function montarGrupo({ modelo, titulo, subtitulo, material, cores, estoque }) {
@@ -219,7 +212,7 @@
     group.className = `model-group${desbloq ? ' unlocked' : ''}`;
     group.dataset.modelo = modelo;
     const cards = cores.map(cor => {
-      const quantidade = estoque.filter(e => e.modelo === modelo && e.insumo === cor).reduce((acc, e) => acc + (e.quantidade || 0), 0);
+      const quantidade = estoque.filter(e => e.modelo === modelo && e.insumo === cor).reduce((acc, e) => acc + (Number(e.quantidade) || 0), 0);
       return `
         <div class="toner-card${desbloq ? '' : ' locked'}${quantidade === 0 ? ' zerado' : ''}" data-insumo="${esc(cor)}" title="${quantidade === 0 ? 'Sem unidades em estoque' : ''}">
           <div class="indicator ${corClasse(cor)}"></div>
@@ -248,12 +241,7 @@
   async function carregar() {
     try {
       // /api/impressoras já traz o grupo de estoque de cada impressora (sem consultar SNMP)
-      const [resImps, resEst] = await Promise.all([
-        fetch('/api/impressoras', { headers: authHeaders() }),
-        fetch('/api/estoque', { headers: authHeaders() })
-      ]);
-      if (!resImps.ok || !resEst.ok) throw new Error('HTTP');
-      const imps = await resImps.json(), estoque = await resEst.json();
+      const [imps, estoque] = await Promise.all([apiJSON('/api/impressoras'), apiJSON('/api/estoque')]);
       const containers = {
         Tinta: document.getElementById('estoqueContainerTinta'),
         Toner: document.getElementById('estoqueContainerToner'),
@@ -292,7 +280,13 @@
 
       if (!containers.Tinta.children.length) containers.Tinta.innerHTML = '<p class="secao-empty">Nenhuma impressora de tinta cadastrada.</p>';
       if (!containers.Toner.children.length) containers.Toner.innerHTML = '<p class="secao-empty">Nenhuma impressora de toner cadastrada.</p>';
-    } catch (e) { console.error(e); showToast('Erro ao carregar dados', true); }
+    } catch (e) {
+      console.error(e);
+      showToast('Erro ao carregar dados', true);
+      // Sem nada na tela, o erro fica visível no lugar da lista (senão mantém o que já estava)
+      const tinta = document.getElementById('estoqueContainerTinta');
+      if (!document.querySelectorAll('.model-group').length) tinta.innerHTML = `<p class="secao-empty">Erro ao carregar o estoque. ${esc(e.message)}</p>`;
+    }
   }
 
   carregar();

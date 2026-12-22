@@ -580,7 +580,10 @@ app.use(helmet({
         useDefaults: false,
         directives: {
             ...cspDirectives,
-            'script-src':      ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+            // Tudo é servido daqui (gráfico e fonte em /vendor): nenhuma origem externa
+            'script-src':      ["'self'", "'unsafe-inline'"],
+            'style-src':       ["'self'", "'unsafe-inline'"],
+            'font-src':        ["'self'"],
             'script-src-attr': ["'unsafe-inline'"],
             // Visualizador de impressões: arquivos baixados com Authorization viram blob:
             'img-src':   ["'self'", 'data:', 'blob:'],
