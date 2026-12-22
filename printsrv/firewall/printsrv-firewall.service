@@ -1,13 +1,19 @@
 [Unit]
 Description=PRINTSRV: porta 8631 só para o Tinta Branca (.214)
 After=docker.service
-Requires=docker.service
+# Reiniciar o Docker reinicia este serviço também (e as regras são postas de novo)
+PartOf=docker.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/printsrv-firewall/api-8631.sh aplicar
-ExecStop=/opt/printsrv-firewall/api-8631.sh remover
+# A cadeia DOCKER-USER pode demorar um pouco a existir
+Restart=on-failure
+RestartSec=5
+# Sem ExecStop de propósito: parar o serviço (ou o Docker) não abre a porta.
+# Para desfazer: api-8631.sh remover (ver LEIA-ME.md).
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target docker.service
