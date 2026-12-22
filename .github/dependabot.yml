@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule: { interval: weekly }
+    target-branch: melhorias
+    open-pull-requests-limit: 5
+    groups:
+      menores:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories: [/backend, /printsrv]
+    schedule: { interval: weekly }
+    target-branch: melhorias
+    ignore:
+      # Trocar de Node 24 ou de Ubuntu 24.04 é decisão nossa; aqui só entram correções da mesma versão
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+      - dependency-name: ubuntu
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    target-branch: melhorias
