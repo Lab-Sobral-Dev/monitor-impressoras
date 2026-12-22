@@ -21,6 +21,8 @@ const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const { prepararBanco } = require('./lib/preparar-banco');
 const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
 const { montarSaude } = require('./lib/saude');
+const { criarSessoes } = require('./lib/sessoes');
+const { criarVerificadorSSO, normalizarLogin } = require('./lib/sso');
 const { criarFiltroDeIp, erroDeTexto, escaparLike } = require('./lib/validacao');
 const { FUSO_HORAS, isoHaDias, msDoBanco } = require('./lib/datas');
 const {
@@ -191,17 +193,10 @@ async function atualizarDashCache(rows) {
 // ── Sessões de admin ──────────────────────────────────────────────────────────
 // Não há login por usuário/senha: a única porta de entrada é o SSO do Gestão
 // (/api/auth/sso), que emite o token de sessão abaixo.
-const adminTokens = new Map();
+const sessoes = criarSessoes();
 const PERMISSOES_PADRAO = ['dashboard', 'impressoras', 'estoque', 'relatorios', 'usuarios', 'imprimir'];
 // Login que chega pelo SSO sem cadastro prévio
 const PERMISSOES_SSO_NOVO = ['dashboard'];
-
-// Derruba todas as sessões já emitidas de um usuário (acesso mudou ou conta excluída)
-function derrubarSessoes(userId) {
-    for (const [tk, entry] of adminTokens) {
-        if (String(entry.userId) === String(userId)) adminTokens.delete(tk);
-    }
-}
 
 // Lista (ou JSON de lista) de permissões conhecidas. Ausente ou inválida = nenhuma.
 function normalizarPermissoes(valor) {
@@ -217,11 +212,9 @@ const perfilDe = user => user?.perfil === 'admin' ? 'admin' : 'operador';
 const permissoesDe = user => perfilDe(user) === 'admin' ? [...PERMISSOES_PADRAO] : normalizarPermissoes(user?.permissoes);
 const temPermissao = (user, permissao) => permissoesDe(user).includes(permissao);
 
-function gerarTokenAdmin(user) {
-    const token = crypto.randomBytes(32).toString('hex');
-    adminTokens.set(token, {
-        exp: Date.now() + 8 * 60 * 60 * 1000,
-        userId: user.id,
+function abrirSessao(user) {
+    return sessoes.criar({
+        id: user.id,
         usuario: user.usuario,
         nome: user.nome,
         perfil: perfilDe(user),
@@ -229,21 +222,16 @@ function gerarTokenAdmin(user) {
         // Marca própria (somente TI): nem o perfil admin a concede sozinho
         ver_impressoes: !!user.ver_impressoes
     });
-    return token;
 }
 
-// Sessão ainda dentro da validade, ou null
-function sessaoValida(token) {
-    const entry = adminTokens.get(token);
-    return entry?.exp && Date.now() <= entry.exp ? entry : null;
+function tokenDoPedido(req) {
+    const auth = req.headers['authorization'] || '';
+    return auth.startsWith('Bearer ') ? auth.slice(7) : '';
 }
 
 function verificarTokenAdmin(req, res, next) {
-    const auth  = req.headers['authorization'] || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    const entry = sessaoValida(token);
+    const entry = sessoes.buscar(tokenDoPedido(req));
     if (!entry) return res.status(401).json({ erro: 'Não autorizado' });
-    req.adminToken = token;
     req.adminUser = entry;
     next();
 }
@@ -284,12 +272,7 @@ function exigirAlgumaPermissao(permissoesNecessarias) {
     };
 }
 
-setInterval(() => {
-    const now = Date.now();
-    for (const [token, entry] of adminTokens) {
-        if (now > entry.exp) adminTokens.delete(token);
-    }
-}, 60_000).unref();
+setInterval(() => { sessoes.limpar(); verificadorSSO.limpar(); }, 60_000).unref();
 
 // ── Hashing de senhas (scrypt) ────────────────────────────────────────────────
 function hashSenha(senha) {
@@ -303,41 +286,10 @@ function hashSenha(senha) {
 }
 
 // ── Acoplamento ao Gestão (gestao-sbr) — Protocolo de Acoplamento ────────────
-// JWT HS256 curto (60s) emitido pelo Gestão após o usuário já ter passado
-// pelo gate `ti.monitoramento.read` lá — este produto confia no token e não
-// fala com o AD. Verificação por HMAC nativo (crypto), sem lib de JWT.
-// Ver docs/PROTOCOLO-DE-ACOPLAMENTO.md no repo sbrgestao.
+// O Gestão manda a pessoa para cá com um token curto, depois do gate
+// `ti.monitoramento.read` lá. Regras do token em lib/sso.js.
 const DOCKING_SECRET_ACOPLAMENTO = process.env.DOCKING_SECRET_MONITOR_IMPRESSORAS;
-const DOCKING_PRODUTO_SLUG = 'monitor-impressoras';
-
-function base64urlDecodeToString(str) {
-    let s = String(str).replace(/-/g, '+').replace(/_/g, '/');
-    while (s.length % 4) s += '=';
-    return Buffer.from(s, 'base64').toString('utf8');
-}
-
-// Login como é gravado: sem espaços nas pontas e em caixa baixa ('' se não for texto)
-const normalizarLogin = valor => typeof valor === 'string' ? valor.trim().toLowerCase() : '';
-
-function verificarTokenAcoplamento(token, secret) {
-    const partes = String(token || '').split('.');
-    if (partes.length !== 3) return null;
-    const [headerB64, payloadB64, sigB64] = partes;
-    const assinaturaEsperada = crypto
-        .createHmac('sha256', secret)
-        .update(`${headerB64}.${payloadB64}`)
-        .digest('base64url');
-    const a = Buffer.from(assinaturaEsperada);
-    const b = Buffer.from(sigB64);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-
-    let payload;
-    try { payload = JSON.parse(base64urlDecodeToString(payloadB64)); } catch { return null; }
-    if (!payload || typeof payload !== 'object') return null;
-    if (!normalizarLogin(payload.sub) || payload.produto !== DOCKING_PRODUTO_SLUG) return null;
-    if (typeof payload.exp !== 'number' || Date.now() / 1000 > payload.exp) return null;
-    return payload;
-}
+const verificadorSSO = criarVerificadorSSO({ segredo: DOCKING_SECRET_ACOPLAMENTO, produto: 'monitor-impressoras' });
 
 // Contas antigas podem ter sido gravadas com outra caixa. Se houver mais de uma para o
 // mesmo login, a desativada prevalece; depois a já normalizada; depois a mais antiga.
@@ -480,6 +432,24 @@ const limiterDescoberta = rateLimit({
     max: 30,
     standardHeaders: true,
     legacyHeaders: false
+});
+
+// Limites por pessoa, depois da permissão (quem está atrás do mesmo IP não divide a cota)
+const limitePorUsuario = opcoes => rateLimit({
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: req => String(req.adminUser.userId),
+    message: { erro: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.' },
+    ...opcoes
+});
+const limiterImprimir = limitePorUsuario({ windowMs: 5 * 60 * 1000, max: 20 });
+const limiterZerar = limitePorUsuario({ windowMs: 15 * 60 * 1000, max: 5 });
+// "Atualizar agora" além do limite não é erro: segue sem forçar e recebe a última leitura
+const limiterAtualizar = limitePorUsuario({
+    windowMs: 60 * 1000,
+    max: 10,
+    skip: req => req.query.atualizar !== '1',
+    handler: (req, _res, next) => { req.semForcarLeitura = true; next(); }
 });
 
 // Saúde para monitoramento externo (Muse): sem login, sem dados sensíveis, sem cache.
@@ -900,7 +870,7 @@ async function painelAtual() {
     return dashCache || [];
 }
 
-app.get('/api/dashboard', exigirAlgumaPermissao(['dashboard', 'estoque']), (req, res, next) => {
+app.get('/api/dashboard', exigirAlgumaPermissao(['dashboard', 'estoque']), limiterAtualizar, (req, res, next) => {
     db.all(SQL_PAINEL, [], async (err, rows) => {
         if (err) { console.error(err); return next(err); }
 
@@ -908,7 +878,7 @@ app.get('/api/dashboard', exigirAlgumaPermissao(['dashboard', 'estoque']), (req,
 
         // ?atualizar=1 (botão "Atualizar agora"): lê as impressoras de novo — salvo
         // se a última leitura tem menos de DASH_MIN_RELEITURA, para não sobrecarregar a rede
-        if (req.query.atualizar === '1' && Date.now() - dashCacheAt >= DASH_MIN_RELEITURA) {
+        if (req.query.atualizar === '1' && !req.semForcarLeitura && Date.now() - dashCacheAt >= DASH_MIN_RELEITURA) {
             try {
                 await refreshDashCache(rows);
                 return res.json(dashCache || []);
@@ -1030,9 +1000,10 @@ app.delete('/api/impressoras/:id', exigirPermissao('impressoras'), async (req, r
     }
 });
 
-app.get('/api/estoque', exigirPermissao('estoque'), (req, res) => {
+app.get('/api/estoque', exigirPermissao('estoque'), (req, res, next) => {
     db.all('SELECT id, modelo, insumo, quantidade, estado FROM estoque ORDER BY modelo ASC, estado ASC', [], (err, rows) => {
-        res.json(rows || []);
+        if (err) return next(err);
+        res.json(rows);
     });
 });
 
@@ -1091,7 +1062,7 @@ app.post('/api/estoque/ajuste', exigirPermissao('estoque'), async (req, res, nex
 });
 
 // Zera todas as quantidades numa única operação; exige a palavra de confirmação
-app.post('/api/estoque/zerar', exigirPermissao('estoque'), async (req, res, next) => {
+app.post('/api/estoque/zerar', exigirPermissao('estoque'), limiterZerar, async (req, res, next) => {
     if (req.body.confirmacao !== 'ZERAR') return res.status(400).json({ erro: 'Confirmação inválida' });
     try {
         const r = await executar('UPDATE estoque SET quantidade = 0 WHERE quantidade <> 0');
@@ -1121,8 +1092,19 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
     const { token } = req.query;
     if (!token) return res.status(400).send('Token ausente.');
 
-    const payload = verificarTokenAcoplamento(token, DOCKING_SECRET_ACOPLAMENTO);
-    if (!payload) return res.status(401).send('Token inválido, expirado ou produto incorreto.');
+    const { payload, motivo, repetido } = verificadorSSO.verificar(token);
+    if (!payload) {
+        console.warn(`[sso] entrada recusada: token ${motivo}.`);
+        res.status(401);
+        if (!repetido) return res.send('Token inválido, expirado ou produto incorreto.');
+        // Página recarregada com o mesmo link: não abre sessão nova; volta à que já está
+        // nesta aba, se houver, ou à tela que leva ao Gestão
+        return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>Tinta Branca</title></head><body>
+<script>
+  location.replace(sessionStorage.getItem('ic_token') ? '/admin.html' : '/sessao.html');
+</script>
+</body></html>`);
+    }
 
     try {
         const user = await provisionarUsuarioAcoplado(payload.sub, payload.email);
@@ -1130,7 +1112,7 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
 
         db.run('UPDATE usuarios SET ultimo_login = ? WHERE id = ?', [new Date().toISOString(), user.id]);
         const sessao = JSON.stringify({
-            token: gerarTokenAdmin(user),
+            token: abrirSessao(user),
             usuario: user.usuario,
             perfil: perfilDe(user),
             permissoes: permissoesDe(user),
@@ -1153,11 +1135,15 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
 
 // ── Sessão de admin ───────────────────────────────────────────────────────────
 app.get('/api/auth/verify', (req, res) => {
-    const auth  = req.headers['authorization'] || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    const user  = sessaoValida(token);
+    const user = sessoes.buscar(tokenDoPedido(req));
     if (!user) return res.status(401).json({ ok: false });
     res.json({ ok: true, perfil: user.perfil, permissoes: user.permissoes });
+});
+
+// Sair: encerra só esta sessão. Sem sessão também responde 204 (não há o que encerrar).
+app.post('/api/auth/logout', (req, res) => {
+    sessoes.encerrar(tokenDoPedido(req));
+    res.status(204).end();
 });
 
 // ── Gestão de usuários ────────────────────────────────────────────────────────
@@ -1266,7 +1252,7 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
             console.log(`[usuarios] ${req.adminUser.usuario} alterou o acesso do usuário ${req.params.id}: ${JSON.stringify({ ativo, perfil, permissoes: novasPerms })}`);
         }
         // Acesso mudou: as sessões abertas carregam o acesso antigo e caem na hora
-        if (mudaAcesso || (ver_impressoes !== undefined && !ver_impressoes)) derrubarSessoes(req.params.id);
+        if (mudaAcesso || (ver_impressoes !== undefined && !ver_impressoes)) sessoes.derrubar(req.params.id);
         res.json({ ok: true });
     });
 });
@@ -1286,13 +1272,13 @@ app.delete('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) =>
             return res.status(400).json({ erro: existe.perfil === 'admin' ? MSG_ULTIMO_ADMIN : 'Não é possível remover o único usuário ativo.' });
         }
         console.log(`[usuarios] ${req.adminUser.usuario} excluiu o usuário ${req.params.id}`);
-        derrubarSessoes(req.params.id);
+        sessoes.derrubar(req.params.id);
         res.status(204).end();
     });
 });
 
 // ── Impressão via IPP + PDF (Canon MF / AirPrint) ────────────────────────────
-app.post('/api/impressoras/:id/imprimir', exigirPermissao('imprimir'), (req, res, next) => {
+app.post('/api/impressoras/:id/imprimir', exigirPermissao('imprimir'), limiterImprimir, (req, res, next) => {
     const { conteudo, relatorio } = req.body;
     if (!conteudo) return res.status(400).json({ erro: 'Conteúdo não informado' });
 
@@ -1864,7 +1850,7 @@ app.get('/api/notificacoes', exigirPermissao('dashboard'), async (req, res, next
         dados = await notificacoesDoZabbix();
     } catch (e) {
         console.error('Erro ao consultar o Zabbix:', e.message);
-        if (!notifCache) return res.status(502).json({ erro: `Não foi possível consultar o Zabbix: ${e.message}` });
+        if (!notifCache) return res.status(502).json({ erro: 'Não foi possível consultar o Zabbix agora. Tente novamente em alguns minutos.' });
         dados = notifCache; // mostra a última lista boa, avisando que pode estar desatualizada
         aviso = 'O Zabbix não respondeu agora. Mostrando a última consulta.';
     }

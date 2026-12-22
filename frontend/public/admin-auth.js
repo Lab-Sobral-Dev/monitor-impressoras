@@ -208,6 +208,12 @@ function logout() {
   window.location.replace('sessao.html');
 }
 
+// Botão Sair: encerra a sessão também no servidor (se ele não responder, ela vence sozinha)
+async function sair() {
+  await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders(), keepalive: true }).catch(() => {});
+  logout();
+}
+
 function initUserLabel() {
   const t  = getToken();
   const el = document.getElementById('userLabel');
@@ -253,7 +259,7 @@ function montarTopo() {
     <div class="topo-dir"><span id="userLabel" class="topo-usuario"></span><button id="themeBtn" type="button"></button><button id="sairBtn" type="button">Sair</button></div>`;
   document.body.prepend(topo);
   topo.querySelector('#themeBtn').addEventListener('click', toggleTheme);
-  topo.querySelector('#sairBtn').addEventListener('click', logout);
+  topo.querySelector('#sairBtn').addEventListener('click', sair);
   document.querySelectorAll('.sidebar').forEach(el => el.remove());
   initUserLabel();
   updateThemeBtn(document.documentElement.getAttribute('data-theme') || 'light');

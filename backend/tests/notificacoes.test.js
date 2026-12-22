@@ -120,11 +120,11 @@ describe('GET /api/notificacoes', () => {
         expect(chamadas.length).toBe(n);
     });
 
-    it('Zabbix fora do ar sem consulta anterior responde 502 com o motivo', async () => {
+    it('Zabbix fora do ar sem consulta anterior responde 502 sem detalhes internos', async () => {
         zabbixFora = true;
         const res = await request(app).get('/api/notificacoes').set(auth);
         expect(res.status).toBe(502);
-        expect(res.body.erro).toMatch(/Não foi possível consultar o Zabbix/);
+        expect(res.body.erro).toBe('Não foi possível consultar o Zabbix agora. Tente novamente em alguns minutos.');
     });
 });
 

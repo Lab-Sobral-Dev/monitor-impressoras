@@ -572,6 +572,7 @@ describe('GET /api/auth/sso', () => {
             produto: 'monitor-impressoras',
             email: 'pmiranda@laboratoriosobral.com.br',
             exp: Math.floor(Date.now() / 1000) + 60,
+            jti: require('crypto').randomUUID(),
             ...overrides
         };
         const headerB64  = base64url(JSON.stringify(header));

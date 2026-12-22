@@ -10,7 +10,7 @@ const TODAS_PERMISSOES = ['dashboard', 'impressoras', 'estoque', 'relatorios', '
 function assinarTokenAcoplamento(payload, secret = process.env.DOCKING_SECRET_MONITOR_IMPRESSORAS) {
     const b64 = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
     const header = b64({ alg: 'HS256', typ: 'JWT' });
-    const body   = b64({ produto: 'monitor-impressoras', exp: Math.floor(Date.now() / 1000) + 60, ...payload });
+    const body   = b64({ produto: 'monitor-impressoras', exp: Math.floor(Date.now() / 1000) + 60, jti: crypto.randomUUID(), ...payload });
     const sig    = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
     return `${header}.${body}.${sig}`;
 }

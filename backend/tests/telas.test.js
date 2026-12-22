@@ -68,6 +68,17 @@ describe('código compartilhado', () => {
         expect(t.janela.sessionStorage.getItem('ic_token')).toBeNull();
     });
 
+    test('Sair encerra a sessão no servidor, e sai da tela mesmo se ele não responder', async () => {
+        for (const resposta of [{ status: 204 }, new Error('sem rede')]) {
+            const t = abrirTela('estoque.html', { respostas: { '/api/auth/logout': resposta } });
+            await t.js('sair()');
+            expect(t.pedidos.find(p => p.url === '/api/auth/logout')).toMatchObject({ method: 'POST', keepalive: true, headers: { Authorization: 'Bearer t' } });
+            expect(t.destinos).toContain('sessao.html');
+            expect(t.janela.sessionStorage.getItem('ic_token')).toBeNull();
+        }
+        expect(ler('admin-auth.js')).toMatch(/#sairBtn'\)\.addEventListener\('click', sair\)/);
+    });
+
     test('apiJSON devolve o corpo, aceita 204 e repassa a mensagem do servidor', async () => {
         const t = abrirTela('cadastrar.html', { respostas: {
             '/ok': { a: 1 }, '/vazio': { status: 204 }, '/ruim': { status: 400, corpo: { erro: 'Motivo claro' } }, '/semjson': { status: 502 } } });
