@@ -118,8 +118,9 @@
   function renderPermEditor(containerId, selecionadas = []) {
     const el = document.getElementById(containerId);
     if (!el) return;
+    // Só dá para conceder o que se tem (o servidor também confere)
     el.innerHTML = PERMISSOES.map(([key,label]) =>
-      `<label><input type="checkbox" value="${key}" ${selecionadas.includes(key) ? 'checked' : ''}> ${label}</label>`
+      `<label><input type="checkbox" value="${key}" ${selecionadas.includes(key) ? 'checked' : hasPermission(key) ? '' : 'disabled'}> ${label}</label>`
     ).join('');
   }
 
@@ -133,7 +134,7 @@
     if (el) el.style.display = perfil === 'admin' ? 'none' : 'grid';
   }
 
-  renderPermEditor('permsNovo', PERMISSOES.map(p => p[0]));
+  renderPermEditor('permsNovo', PERMISSOES.map(p => p[0]).filter(hasPermission));
   togglePermEditor('novo');
 
   function fmtData(valor, comHora = false) {

@@ -92,8 +92,10 @@ describe('quem pode liberar a marca', () => {
     test('quem já tem a marca consegue liberar', async () => {
         const admin = await entrarViaSSO(app, 'adm.com.marca');
         const eu = await idDoUsuario(admin, 'adm.com.marca');
-        process.env.IMPRESSOES_LIBERADORES = 'adm.com.marca';
-        expect((await request(app).put(`/api/usuarios/${eu.id}`).set(auth(admin)).send({ ver_impressoes: true })).status).toBe(200);
+        // Ninguém libera a própria conta: a marca vem de outra pessoa
+        process.env.IMPRESSOES_LIBERADORES = 'adm.quem.marcou';
+        const outro = await entrarViaSSO(app, 'adm.quem.marcou');
+        expect((await request(app).put(`/api/usuarios/${eu.id}`).set(auth(outro)).send({ ver_impressoes: true })).status).toBe(200);
         delete process.env.IMPRESSOES_LIBERADORES;
         const comMarca = await entrarViaSSO(app, 'adm.com.marca');
         expect(comMarca.pode_liberar_impressoes).toBe(true);

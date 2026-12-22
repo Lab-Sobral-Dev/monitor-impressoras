@@ -130,7 +130,7 @@ describe('permissão "usuarios" não vira admin', () => {
 
     test('operador ainda gerencia outro operador (permissões e desativação)', async () => {
         const admin = await entrarViaSSO(app, nome('adm'));
-        const op = await operador(admin, ['usuarios']);
+        const op = await operador(admin, ['usuarios', 'estoque']);
         const outro = await operador(admin, ['dashboard']);
         expect((await request(app).put(`/api/usuarios/${outro.id}`).set(auth(op.sessao)).send({ permissoes: ['estoque'] })).status).toBe(200);
         expect((await request(app).put(`/api/usuarios/${outro.id}`).set(auth(op.sessao)).send({ ativo: false })).status).toBe(200);
@@ -138,7 +138,7 @@ describe('permissão "usuarios" não vira admin', () => {
 
     test('operador salva permissões de outro operador como a tela manda (perfil "operador" junto)', async () => {
         const admin = await entrarViaSSO(app, nome('adm'));
-        const op = await operador(admin, ['usuarios']);
+        const op = await operador(admin, ['usuarios', 'estoque']);
         const outro = await operador(admin, ['dashboard']);
         const r = await request(app).put(`/api/usuarios/${outro.id}`).set(auth(op.sessao))
             .send({ perfil: 'operador', permissoes: ['dashboard', 'estoque'] });

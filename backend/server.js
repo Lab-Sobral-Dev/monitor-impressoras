@@ -179,8 +179,6 @@ async function atualizarDashCache(rows) {
 // ── Sessões de admin ──────────────────────────────────────────────────────────
 // Não há login por usuário/senha: a única porta de entrada é o SSO do Gestão
 // (/api/auth/sso), que emite o token de sessão abaixo.
-const ADMIN_USER = 'admin';
-
 const adminTokens = new Map();
 const PERMISSOES_PADRAO = ['dashboard', 'impressoras', 'estoque', 'relatorios', 'usuarios', 'imprimir'];
 // Login que chega pelo SSO sem cadastro prévio
@@ -189,57 +187,59 @@ const PERMISSOES_SSO_NOVO = ['dashboard'];
 // Derruba todas as sessões já emitidas de um usuário (acesso mudou ou conta excluída)
 function derrubarSessoes(userId) {
     for (const [tk, entry] of adminTokens) {
-        if (entry && typeof entry === 'object' && String(entry.userId) === String(userId)) adminTokens.delete(tk);
+        if (String(entry.userId) === String(userId)) adminTokens.delete(tk);
     }
 }
 
+// Lista (ou JSON de lista) de permissões conhecidas. Ausente ou inválida = nenhuma.
 function normalizarPermissoes(valor) {
-    if (!valor) return [...PERMISSOES_PADRAO];
-    if (Array.isArray(valor)) return valor.filter(p => PERMISSOES_PADRAO.includes(p));
-    try {
-        const parsed = JSON.parse(valor);
-        return Array.isArray(parsed) ? parsed.filter(p => PERMISSOES_PADRAO.includes(p)) : [...PERMISSOES_PADRAO];
-    } catch {
-        return String(valor).split(',').map(p => p.trim()).filter(p => PERMISSOES_PADRAO.includes(p));
+    let lista = valor;
+    if (typeof valor === 'string') {
+        try { lista = JSON.parse(valor); } catch { return []; }
     }
+    return Array.isArray(lista) ? lista.filter(p => PERMISSOES_PADRAO.includes(p)) : [];
 }
 
-function gerarTokenAdmin(user = {}) {
+// Só 'admin' é admin; ausente ou desconhecido = operador
+const perfilDe = user => user?.perfil === 'admin' ? 'admin' : 'operador';
+const permissoesDe = user => perfilDe(user) === 'admin' ? [...PERMISSOES_PADRAO] : normalizarPermissoes(user?.permissoes);
+const temPermissao = (user, permissao) => permissoesDe(user).includes(permissao);
+
+function gerarTokenAdmin(user) {
     const token = crypto.randomBytes(32).toString('hex');
-    const perfil = user.perfil || 'admin';
-    const permissoes = perfil === 'admin' ? [...PERMISSOES_PADRAO] : normalizarPermissoes(user.permissoes);
     adminTokens.set(token, {
         exp: Date.now() + 8 * 60 * 60 * 1000,
-        userId: user.id || null,
-        usuario: user.usuario || ADMIN_USER,
-        nome: user.nome || 'Administrador',
-        perfil,
-        permissoes,
+        userId: user.id,
+        usuario: user.usuario,
+        nome: user.nome,
+        perfil: perfilDe(user),
+        permissoes: permissoesDe(user),
         // Marca própria (somente TI): nem o perfil admin a concede sozinho
         ver_impressoes: !!user.ver_impressoes
     });
     return token;
 }
 
+// Sessão ainda dentro da validade, ou null
+function sessaoValida(token) {
+    const entry = adminTokens.get(token);
+    return entry?.exp && Date.now() <= entry.exp ? entry : null;
+}
+
 function verificarTokenAdmin(req, res, next) {
     const auth  = req.headers['authorization'] || '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    const entry = adminTokens.get(token);
-    const exp   = typeof entry === 'number' ? entry : entry?.exp;
-    if (!exp || Date.now() > exp) return res.status(401).json({ erro: 'Não autorizado' });
+    const entry = sessaoValida(token);
+    if (!entry) return res.status(401).json({ erro: 'Não autorizado' });
     req.adminToken = token;
-    req.adminUser = typeof entry === 'number'
-        ? { perfil: 'admin', permissoes: [...PERMISSOES_PADRAO], usuario: ADMIN_USER }
-        : entry;
+    req.adminUser = entry;
     next();
 }
 
 function exigirPermissao(permissao) {
     return (req, res, next) => {
         verificarTokenAdmin(req, res, () => {
-            const user = req.adminUser || {};
-            const permissoes = normalizarPermissoes(user.permissoes);
-            if (user.perfil === 'admin' || permissoes.includes(permissao)) return next();
+            if (temPermissao(req.adminUser, permissao)) return next();
             res.status(403).json({ erro: 'Acesso negado para esta função.' });
         });
     };
@@ -266,9 +266,7 @@ function podeLiberarImpressoes(user) {
 function exigirAlgumaPermissao(permissoesNecessarias) {
     return (req, res, next) => {
         verificarTokenAdmin(req, res, () => {
-            const user = req.adminUser || {};
-            const permissoes = normalizarPermissoes(user.permissoes);
-            if (user.perfil === 'admin' || permissoesNecessarias.some(p => permissoes.includes(p))) return next();
+            if (permissoesNecessarias.some(p => temPermissao(req.adminUser, p))) return next();
             res.status(403).json({ erro: 'Acesso negado para esta função.' });
         });
     };
@@ -277,8 +275,7 @@ function exigirAlgumaPermissao(permissoesNecessarias) {
 setInterval(() => {
     const now = Date.now();
     for (const [token, entry] of adminTokens) {
-        const exp = typeof entry === 'number' ? entry : entry.exp;
-        if (now > exp) adminTokens.delete(token);
+        if (now > entry.exp) adminTokens.delete(token);
     }
 }, 60_000).unref();
 
@@ -307,6 +304,9 @@ function base64urlDecodeToString(str) {
     return Buffer.from(s, 'base64').toString('utf8');
 }
 
+// Login como é gravado: sem espaços nas pontas e em caixa baixa ('' se não for texto)
+const normalizarLogin = valor => typeof valor === 'string' ? valor.trim().toLowerCase() : '';
+
 function verificarTokenAcoplamento(token, secret) {
     const partes = String(token || '').split('.');
     if (partes.length !== 3) return null;
@@ -322,35 +322,39 @@ function verificarTokenAcoplamento(token, secret) {
     let payload;
     try { payload = JSON.parse(base64urlDecodeToString(payloadB64)); } catch { return null; }
     if (!payload || typeof payload !== 'object') return null;
-    if (!payload.sub || payload.produto !== DOCKING_PRODUTO_SLUG) return null;
+    if (!normalizarLogin(payload.sub) || payload.produto !== DOCKING_PRODUTO_SLUG) return null;
     if (typeof payload.exp !== 'number' || Date.now() / 1000 > payload.exp) return null;
     return payload;
 }
 
-function provisionarUsuarioAcoplado(sub, nomeExibicao) {
-    return new Promise((resolve, reject) => {
-        db.get('SELECT * FROM usuarios WHERE usuario = ?', [sub], async (err, user) => {
-            if (err) return reject(err);
-            if (user) return resolve(user);
-            try {
-                // Senha aleatória e nunca comunicada — esta conta só entra via SSO.
-                // O gate do Gestão (`ti.monitoramento.read`) é de leitura: quem chega sem
-                // cadastro prévio entra como operador só com o painel; a TI promove na tela de Usuários.
-                const hash = await hashSenha(crypto.randomBytes(32).toString('hex'));
-                db.run(
-                    `INSERT INTO usuarios (nome, usuario, senha_hash, perfil, permissoes) VALUES (?, ?, ?, 'operador', ?)`,
-                    [nomeExibicao || sub, sub, hash, JSON.stringify(PERMISSOES_SSO_NOVO)],
-                    function (e) {
-                        if (e) return reject(e);
-                        db.get('SELECT * FROM usuarios WHERE id = ?', [this.lastID], (e2, novoUser) => {
-                            if (e2) return reject(e2);
-                            resolve(novoUser);
-                        });
-                    }
-                );
-            } catch (e) { reject(e); }
-        });
-    });
+// Contas antigas podem ter sido gravadas com outra caixa. Se houver mais de uma para o
+// mesmo login, a desativada prevalece; depois a já normalizada; depois a mais antiga.
+async function buscarPorLogin(login) {
+    const [user] = await consultarTodos(
+        'SELECT * FROM usuarios WHERE lower(trim(usuario)) = ? ORDER BY COALESCE(ativo, 0), usuario = ? DESC, id LIMIT 1', [login, login]);
+    return user || null;
+}
+
+// Cria a conta se o login ainda não existir (sem diferença de caixa), num comando só:
+// pedidos simultâneos não duplicam nem falham. Devolve o id, ou null se já existia.
+// Senha aleatória e nunca comunicada — a conta só entra via SSO.
+async function criarConta({ nome, login, perfil, permissoes }) {
+    const hash = await hashSenha(crypto.randomBytes(32).toString('hex'));
+    const r = await executar(
+        `INSERT OR IGNORE INTO usuarios (nome, usuario, senha_hash, perfil, permissoes)
+         SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(trim(usuario)) = ?)`,
+        [nome, login, hash, perfil, JSON.stringify(permissoes), login]);
+    return r.changes ? r.lastID : null;
+}
+
+// O gate do Gestão (`ti.monitoramento.read`) é de leitura: quem chega sem cadastro
+// prévio entra como operador só com o painel; a TI promove na tela de Usuários.
+async function provisionarUsuarioAcoplado(sub, nomeExibicao) {
+    const login = normalizarLogin(sub);
+    const existente = await buscarPorLogin(login);
+    if (existente) return existente;
+    await criarConta({ nome: nomeExibicao || login, login, perfil: 'operador', permissoes: PERMISSOES_SSO_NOVO });
+    return buscarPorLogin(login);
 }
 
 // ── Banco de dados ────────────────────────────────────────────────────────────
@@ -438,18 +442,18 @@ const dbReady = new Promise(resolve => {
             usuario TEXT NOT NULL UNIQUE,
             senha_hash TEXT NOT NULL,
             trocar_senha INTEGER DEFAULT 0,
-            perfil TEXT DEFAULT 'admin',
-            permissoes TEXT DEFAULT '["dashboard","impressoras","estoque","relatorios","usuarios","imprimir"]',
+            perfil TEXT DEFAULT 'operador',
+            permissoes TEXT DEFAULT '[]',
             ativo INTEGER DEFAULT 1,
             criado_em TEXT DEFAULT (datetime('now'))
         )`);
         db.run(`ALTER TABLE usuarios ADD COLUMN trocar_senha INTEGER DEFAULT 0`, () => {});
         db.run(`ALTER TABLE usuarios ADD COLUMN ultimo_login TEXT`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN perfil TEXT DEFAULT 'admin'`, () => {});
+        db.run(`ALTER TABLE usuarios ADD COLUMN perfil TEXT DEFAULT 'operador'`, () => {});
         db.run(`ALTER TABLE usuarios ADD COLUMN ver_impressoes INTEGER DEFAULT 0`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN permissoes TEXT DEFAULT '["dashboard","impressoras","estoque","relatorios","usuarios","imprimir"]'`, () => {});
-        db.run(`UPDATE usuarios SET perfil = 'admin' WHERE perfil IS NULL`);
-        db.run(`UPDATE usuarios SET permissoes = '["dashboard","impressoras","estoque","relatorios","usuarios","imprimir"]' WHERE permissoes IS NULL`);
+        db.run(`ALTER TABLE usuarios ADD COLUMN permissoes TEXT DEFAULT '[]'`, () => {});
+        db.run(`UPDATE usuarios SET perfil = 'operador' WHERE perfil IS NULL`);
+        db.run(`UPDATE usuarios SET permissoes = '[]' WHERE permissoes IS NULL`);
         db.run(`CREATE TABLE IF NOT EXISTS historico_paginas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             impressora_id INTEGER NOT NULL,
@@ -1220,6 +1224,9 @@ app.delete('/api/estoque/:id', exigirPermissao('estoque'), (req, res, next) => {
     });
 });
 
+// JSON para dentro de <script>: sem "<", o texto não consegue fechar a tag
+const jsonParaScript = valor => JSON.stringify(valor).replace(/</g, '\\u003c');
+
 // ── SSO do Protocolo de Acoplamento (público — é a porta de entrada do Gestão) ─
 app.get('/api/auth/sso', limiterAuth, async (req, res) => {
     if (!DOCKING_SECRET_ACOPLAMENTO) return res.status(503).send('Acoplamento não configurado.');
@@ -1235,12 +1242,11 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
         if (!user.ativo) return res.status(401).send('Usuário desativado.');
 
         db.run('UPDATE usuarios SET ultimo_login = datetime(\'now\') WHERE id = ?', [user.id]);
-        const permissoes = user.perfil === 'admin' ? PERMISSOES_PADRAO : normalizarPermissoes(user.permissoes);
         const sessao = JSON.stringify({
             token: gerarTokenAdmin(user),
             usuario: user.usuario,
-            perfil: user.perfil || 'admin',
-            permissoes,
+            perfil: perfilDe(user),
+            permissoes: permissoesDe(user),
             ver_impressoes: !!user.ver_impressoes,
             pode_liberar_impressoes: podeLiberarImpressoes({ usuario: user.usuario, ver_impressoes: !!user.ver_impressoes })
         });
@@ -1248,7 +1254,7 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
         res.set('Content-Type', 'text/html; charset=utf-8');
         res.send(`<!doctype html><html><head><meta charset="utf-8"><title>Tinta Branca</title></head><body>
 <script>
-  sessionStorage.setItem('ic_token', ${JSON.stringify(sessao)});
+  sessionStorage.setItem('ic_token', ${jsonParaScript(sessao)});
   location.replace('/admin.html');
 </script>
 </body></html>`);
@@ -1262,10 +1268,8 @@ app.get('/api/auth/sso', limiterAuth, async (req, res) => {
 app.get('/api/auth/verify', (req, res) => {
     const auth  = req.headers['authorization'] || '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    const entry = adminTokens.get(token);
-    const exp   = typeof entry === 'number' ? entry : entry?.exp;
-    if (!exp || Date.now() > exp) return res.status(401).json({ ok: false });
-    const user = typeof entry === 'number' ? { perfil:'admin', permissoes:PERMISSOES_PADRAO } : entry;
+    const user  = sessaoValida(token);
+    if (!user) return res.status(401).json({ ok: false });
     res.json({ ok: true, perfil: user.perfil, permissoes: user.permissoes });
 });
 
@@ -1273,7 +1277,7 @@ app.get('/api/auth/verify', (req, res) => {
 app.get('/api/usuarios', exigirPermissao('usuarios'), (req, res) => {
     db.all('SELECT id, nome, usuario, perfil, permissoes, ver_impressoes, ativo, criado_em, ultimo_login FROM usuarios ORDER BY criado_em', [], (err, rows) => {
         if (err) return res.status(500).json({ erro: 'Erro ao listar usuários.' });
-        res.json(rows.map(u => ({ ...u, permissoes: normalizarPermissoes(u.permissoes), ver_impressoes: !!u.ver_impressoes })));
+        res.json(rows.map(u => ({ ...u, perfil: perfilDe(u), permissoes: normalizarPermissoes(u.permissoes), ver_impressoes: !!u.ver_impressoes })));
     });
 });
 
@@ -1284,44 +1288,45 @@ app.get('/api/usuarios', exigirPermissao('usuarios'), (req, res) => {
 // Travas para a permissão 'usuarios' não virar admin:
 // - só admin cria admin, muda perfil ou mexe numa conta admin;
 // - ninguém muda o próprio perfil, permissões ou situação, nem exclui a própria conta;
-// - nunca fica sem nenhum admin ativo.
+// - quem não é admin só concede permissões que ele mesmo tem (o que o alvo já tinha pode ficar);
+// - ninguém liga ver_impressoes para si;
+// - nunca fica sem nenhum admin ativo (conferido no próprio UPDATE/DELETE, que é atômico).
 // Mudar perfil, permissões ou situação (e excluir) derruba as sessões já emitidas da conta.
 const ehAdmin = user => user?.perfil === 'admin';
 const ehPropriaConta = (req, alvo) => req.adminUser?.userId != null && String(req.adminUser.userId) === String(alvo.id);
 
 function buscarUsuario(id) {
     return new Promise((resolve, reject) =>
-        db.get('SELECT id, perfil, ativo FROM usuarios WHERE id = ?', [id], (e, r) => e ? reject(e) : resolve(r)));
+        db.get('SELECT id, perfil, permissoes, ativo FROM usuarios WHERE id = ?', [id], (e, r) => e ? reject(e) : resolve(r)));
 }
 
-// Outro admin ativo além do alvo?
-async function existeOutroAdminAtivo(alvoId) {
-    const [r] = await consultarTodos(
-        "SELECT COUNT(*) AS total FROM usuarios WHERE perfil = 'admin' AND ativo = 1 AND id <> ?", [alvoId]);
-    return r.total > 0;
-}
+// Condição do UPDATE/DELETE: a linha não é o último admin ativo
+const SQL_NAO_E_ULTIMO_ADMIN = `(perfil IS NOT 'admin' OR ativo IS NOT 1
+    OR EXISTS (SELECT 1 FROM usuarios o WHERE o.perfil = 'admin' AND o.ativo = 1 AND o.id <> usuarios.id))`;
+
+const PERFIS = ['admin', 'operador'];
+const concedeAlemDoProprio = (autor, pedidas, atuais = []) =>
+    pedidas.some(p => !atuais.includes(p) && !temPermissao(autor, p));
 
 const MSG_SO_ADMIN = 'Somente um administrador pode fazer esta alteração.';
+const MSG_PERFIL = "perfil deve ser 'admin' ou 'operador'.";
+const MSG_ALEM_DO_PROPRIO = 'Você só pode conceder permissões que você mesmo tem.';
 const MSG_PROPRIA_CONTA = 'Você não pode alterar o próprio perfil, permissões ou situação.';
 const MSG_ULTIMO_ADMIN = 'Não é possível deixar o sistema sem nenhum administrador ativo.';
 
 app.post('/api/usuarios', exigirPermissao('usuarios'), async (req, res) => {
     const { nome, usuario, perfil, permissoes } = req.body;
-    if (!nome || !usuario) return res.status(400).json({ erro: 'Nome e usuário são obrigatórios.' });
+    const login = normalizarLogin(usuario);
+    if (typeof nome !== 'string' || !nome.trim() || !login) return res.status(400).json({ erro: 'Nome e usuário são obrigatórios.' });
+    if (perfil !== undefined && !PERFIS.includes(perfil)) return res.status(400).json({ erro: MSG_PERFIL });
     if (!ehAdmin(req.adminUser) && perfil === 'admin') return res.status(403).json({ erro: MSG_SO_ADMIN });
-    const perfilFinal = !ehAdmin(req.adminUser) || perfil === 'operador' ? 'operador' : 'admin';
-    const permsFinal = perfilFinal === 'admin' ? PERMISSOES_PADRAO : normalizarPermissoes(permissoes);
+    const perfilFinal = perfilDe({ perfil });
+    const permsFinal = permissoesDe({ perfil, permissoes });
+    if (concedeAlemDoProprio(req.adminUser, permsFinal)) return res.status(403).json({ erro: MSG_ALEM_DO_PROPRIO });
     try {
-        // Senha aleatória e nunca comunicada — a conta só entra via SSO.
-        const hash = await hashSenha(crypto.randomBytes(32).toString('hex'));
-        db.run(
-            `INSERT INTO usuarios (nome, usuario, senha_hash, perfil, permissoes) VALUES (?, ?, ?, ?, ?)`,
-            [nome.trim(), usuario.trim().toLowerCase(), hash, perfilFinal, JSON.stringify(permsFinal)],
-            function(err) {
-                if (err) return res.status(409).json({ erro: 'Usuário já existe.' });
-                res.status(201).json({ ok: true, id: this.lastID });
-            }
-        );
+        const id = await criarConta({ nome: nome.trim(), login, perfil: perfilFinal, permissoes: permsFinal });
+        if (id === null) return res.status(409).json({ erro: 'Usuário já existe.' });
+        res.status(201).json({ ok: true, id });
     } catch { res.status(500).json({ erro: 'Erro interno.' }); }
 });
 
@@ -1330,44 +1335,51 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     if (ver_impressoes !== undefined && !podeLiberarImpressoes(req.adminUser)) {
         return res.status(403).json({ erro: 'Somente quem já vê as impressões pode liberar este acesso.' });
     }
+    if (perfil !== undefined && !PERFIS.includes(perfil)) return res.status(400).json({ erro: MSG_PERFIL });
     let alvo;
     try { alvo = await buscarUsuario(req.params.id); } catch { return res.status(500).json({ erro: 'Erro ao atualizar.' }); }
     if (!alvo) return res.status(404).json({ erro: 'Usuário não encontrado.' });
 
     const mudaAcesso = ativo !== undefined || perfil !== undefined || permissoes !== undefined;
     if (mudaAcesso && ehPropriaConta(req, alvo)) return res.status(403).json({ erro: MSG_PROPRIA_CONTA });
-    const perfilFinal = perfil === undefined ? undefined : (perfil === 'operador' ? 'operador' : 'admin');
+    if (ver_impressoes && ehPropriaConta(req, alvo)) {
+        return res.status(403).json({ erro: 'Você não pode liberar este acesso para a própria conta.' });
+    }
     // A tela sempre manda o perfil junto das permissões: "operador" para quem já é operador é permitido
-    if (!ehAdmin(req.adminUser) && (perfilFinal === 'admin' || alvo.perfil === 'admin')) {
+    if (!ehAdmin(req.adminUser) && (perfil === 'admin' || alvo.perfil === 'admin')) {
         return res.status(403).json({ erro: MSG_SO_ADMIN });
     }
-    const deixaDeSerAdminAtivo = alvo.perfil === 'admin' && alvo.ativo === 1
-        && ((ativo !== undefined && !ativo) || perfilFinal === 'operador');
-    try {
-        if (deixaDeSerAdminAtivo && !(await existeOutroAdminAtivo(alvo.id))) return res.status(400).json({ erro: MSG_ULTIMO_ADMIN });
-    } catch { return res.status(500).json({ erro: 'Erro ao atualizar.' }); }
+    // Permissões a gravar: admin tem todas; quem deixa de ser admin sem lista informada fica sem
+    // nenhuma; operador sem lista informada continua com as que tem.
+    let novasPerms;
+    if (perfil === 'admin') novasPerms = PERMISSOES_PADRAO;
+    else if (permissoes !== undefined) novasPerms = normalizarPermissoes(permissoes);
+    else if (perfil === 'operador' && alvo.perfil === 'admin') novasPerms = [];
+    if (novasPerms && concedeAlemDoProprio(req.adminUser, novasPerms, normalizarPermissoes(alvo.permissoes))) {
+        return res.status(403).json({ erro: MSG_ALEM_DO_PROPRIO });
+    }
+    const tiraAdmin = (ativo !== undefined && !ativo) || perfil === 'operador';
 
     const fields = [];
     const vals   = [];
     if (nome  !== undefined) { fields.push('nome = ?');  vals.push(nome.trim()); }
     if (ativo !== undefined) { fields.push('ativo = ?'); vals.push(ativo ? 1 : 0); }
-    if (perfilFinal !== undefined) {
-        fields.push('perfil = ?'); vals.push(perfilFinal);
-        fields.push('permissoes = ?'); vals.push(JSON.stringify(perfilFinal === 'admin' ? PERMISSOES_PADRAO : normalizarPermissoes(permissoes)));
-    } else if (permissoes !== undefined) {
-        fields.push('permissoes = ?'); vals.push(JSON.stringify(normalizarPermissoes(permissoes)));
-    }
+    if (perfil !== undefined) { fields.push('perfil = ?'); vals.push(perfil); }
+    if (novasPerms) { fields.push('permissoes = ?'); vals.push(JSON.stringify(novasPerms)); }
     if (ver_impressoes !== undefined) { fields.push('ver_impressoes = ?'); vals.push(ver_impressoes ? 1 : 0); }
     if (!fields.length) return res.status(400).json({ erro: 'Nenhum campo para atualizar.' });
     vals.push(req.params.id);
-    db.run(`UPDATE usuarios SET ${fields.join(', ')} WHERE id = ?`, vals, function(err) {
+    db.run(`UPDATE usuarios SET ${fields.join(', ')} WHERE id = ?${tiraAdmin ? ' AND ' + SQL_NAO_E_ULTIMO_ADMIN : ''}`, vals, async function(err) {
         if (err) return res.status(500).json({ erro: 'Erro ao atualizar.' });
-        if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+        if (this.changes === 0) {
+            const existe = await buscarUsuario(req.params.id).catch(() => null);
+            return existe ? res.status(400).json({ erro: MSG_ULTIMO_ADMIN }) : res.status(404).json({ erro: 'Usuário não encontrado.' });
+        }
         if (ver_impressoes !== undefined) {
             console.log(`[ver_impressoes] ${req.adminUser.usuario} definiu ver_impressoes=${ver_impressoes ? 1 : 0} para o usuário ${req.params.id} em ${new Date().toISOString()}`);
         }
         if (mudaAcesso) {
-            console.log(`[usuarios] ${req.adminUser.usuario} alterou o acesso do usuário ${req.params.id}: ${JSON.stringify({ ativo, perfil: perfilFinal, permissoes })}`);
+            console.log(`[usuarios] ${req.adminUser.usuario} alterou o acesso do usuário ${req.params.id}: ${JSON.stringify({ ativo, perfil, permissoes: novasPerms })}`);
         }
         // Acesso mudou: as sessões abertas carregam o acesso antigo e caem na hora
         if (mudaAcesso || (ver_impressoes !== undefined && !ver_impressoes)) derrubarSessoes(req.params.id);
@@ -1381,16 +1393,14 @@ app.delete('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) =>
     if (!alvo) return res.status(404).json({ erro: 'Usuário não encontrado.' });
     if (ehPropriaConta(req, alvo)) return res.status(403).json({ erro: 'Você não pode excluir a própria conta.' });
     if (!ehAdmin(req.adminUser) && alvo.perfil === 'admin') return res.status(403).json({ erro: MSG_SO_ADMIN });
-    try {
-        if (alvo.perfil === 'admin' && alvo.ativo === 1 && !(await existeOutroAdminAtivo(alvo.id))) {
-            return res.status(400).json({ erro: MSG_ULTIMO_ADMIN });
-        }
-        const [{ total }] = await consultarTodos('SELECT COUNT(*) AS total FROM usuarios WHERE ativo = 1');
-        if (total <= 1 && alvo.ativo === 1) return res.status(400).json({ erro: 'Não é possível remover o único usuário ativo.' });
-    } catch { return res.status(500).json({ erro: 'Erro interno.' }); }
-    db.run('DELETE FROM usuarios WHERE id = ?', [req.params.id], function(err) {
+    db.run(`DELETE FROM usuarios WHERE id = ? AND ${SQL_NAO_E_ULTIMO_ADMIN}
+        AND (ativo IS NOT 1 OR EXISTS (SELECT 1 FROM usuarios o WHERE o.ativo = 1 AND o.id <> usuarios.id))`, [req.params.id], async function(err) {
         if (err) return res.status(500).json({ erro: 'Erro ao remover.' });
-        if (this.changes === 0) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+        if (this.changes === 0) {
+            const existe = await buscarUsuario(req.params.id).catch(() => null);
+            if (!existe) return res.status(404).json({ erro: 'Usuário não encontrado.' });
+            return res.status(400).json({ erro: existe.perfil === 'admin' ? MSG_ULTIMO_ADMIN : 'Não é possível remover o único usuário ativo.' });
+        }
         console.log(`[usuarios] ${req.adminUser.usuario} excluiu o usuário ${req.params.id}`);
         derrubarSessoes(req.params.id);
         res.status(204).end();
