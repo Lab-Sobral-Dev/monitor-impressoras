@@ -1,79 +1,58 @@
-# Monitor de Impressoras
+# Tinta Branca
 
-Sistema web para cadastro, monitoramento e administracao de impressoras em rede. A aplicacao acompanha status online/offline, niveis de tinta ou toner via SNMP, estoque de suprimentos, usuarios, permissoes e relatorios operacionais.
+Sistema web de cadastro e monitoramento das impressoras da rede: situação, níveis de tinta e toner por SNMP, estoque de suprimentos, notificações do Zabbix, relatórios e auditoria de impressão.
 
-## Funcionalidades
+> **Este repositório é público.** Nada de senha, token, banco, conteúdo de impressão ou detalhe de falha de segurança em arquivo, commit, issue ou PR.
 
-- Tela de impressoras em lista e detalhe: lista por setor ou por situação e, ao lado, a ficha da impressora com níveis, previsão, estoque, alertas e notificações.
-- Aba Notificações: mostra os alertas que o Zabbix gera para as impressoras (os mesmos que vão por e-mail), com filtros e marcação de lidas por usuário. Configuração em `ZABBIX_URL` / `ZABBIX_TOKEN` (ver `.env.example` e `zabbix/README.md`).
-- Cadastro de impressoras com fabricante, modelo/setor, IP, localizacao, comunidade SNMP, tipo e material do suprimento.
-- Monitoramento de niveis de tinta/toner por impressora.
-- Controle de estoque de suprimentos.
-- Gerenciamento de usuarios e permissoes.
-- Acesso somente pelo Gestao (SSO do Protocolo de Acoplamento) — nao ha tela de login propria.
-- Relatorios de ficha tecnica, paginas impressas, consumo de tinta, trocas de toner, disponibilidade e estoque versus consumo.
-- Envio de impressao para impressoras de rede via IPP/RAW.
-- Descoberta de impressora por IP.
+## Partes do projeto
 
-## Estrutura do Projeto
+| Pasta | O que é | Onde roda |
+|---|---|---|
+| `backend/` | API Express 5 (Node 24) e banco SQLite | Docker no `.214` |
+| `frontend/public/` | Telas em HTML, CSS e JS puros, servidas pelo backend | junto do backend |
+| `printsrv/` | Servidor de impressão: CUPS, Samba, captura e API na porta 8631 (ver `printsrv/README.md`) | Docker no `.216` |
+| `gpo/` | Scripts que apontam as impressoras dos PCs para o PRINTSRV (ver `gpo/LEIA-ME.md`) | GPO do domínio |
+| `zabbix/` | Template, scripts e documentação do monitoramento (ver `zabbix/README.md`) | Zabbix no `.216` |
+| `backup/` | Backup do banco e dos volumes, com teste de restauração (ver `backup/LEIA-ME.md`) | nos dois servidores, quando instalado |
+| `docs/` | Projetos, planos e propostas de visual | |
 
-```text
-monitor-impressoras/
-  backend/
-    server.js          # API Express, banco SQLite, autenticacao, rotas e relatorios
-    lib/
-      zabbix.js              # Leitura das notificações do Zabbix (somente leitura)
-      leitura-impressora.js  # Leitura das impressoras: SNMP, paginas internas HP, presenca na rede
-      analise-historico.js   # Leitura parada, previsao de fim do toner, consumo, expediente
-      pdf.js                 # Gerador de PDF minimo para envio de impressao
-    scripts/           # Scripts de manutencao (ex.: correcao de cadastro)
-    tests/             # Testes automatizados (Jest)
-    package.json       # Dependencias e scripts Node.js
-    banco.db           # Banco SQLite local
-    .env.example       # Exemplo de variaveis de ambiente
-    Dockerfile         # Imagem Docker da aplicacao
-  frontend/
-    public/            # Telas HTML, CSS e JS estaticos
-  docs/                # Documentacao e materiais gerados (docs/layouts: propostas de visual)
-  zabbix/              # Template, scripts e documentacao do monitoramento no Zabbix
-  docker-compose.yml   # Execucao via Docker Compose
-  run-local-server.cmd # Script Windows para iniciar localmente
-```
+Dentro de `backend/`: `server.js` (rotas, coletas), `lib/` (banco, preparação e migrações, sessões, SSO, validação, datas, leitura SNMP, histórico, Zabbix, impressões), `scripts/` (manutenção) e `tests/` (Jest).
 
-## Requisitos
+## Acesso
 
-- Node.js 20 ou superior.
-- npm.
-- Docker e Docker Compose, opcional para execucao em container.
-- Impressoras de rede com SNMP habilitado para leitura automatica de status e suprimentos.
+A entrada é **somente pelo Gestão** (SSO do Protocolo de Acoplamento). Não há tela de login, usuário padrão nem senha: quem abre o endereço direto é levado ao Gestão.
 
-## Configuracao
+- O Gestão manda um token assinado com `DOCKING_SECRET_MONITOR_IMPRESSORAS`, de uso único. Sem essa variável, ninguém entra.
+- Quem entra pela primeira vez ganha uma conta de Operador, que só vê a tela de impressoras. Mais acesso é dado por um administrador na tela Usuários; só administradores cadastram contas.
+- As sessões ficam na memória do servidor: duram até 8 h, caem com 2 h sem uso e terminam quando o servidor reinicia.
 
-Copie o arquivo de exemplo de ambiente:
+## Rodar no PC
 
-```bash
-cp backend/.env.example backend/.env
-```
-
-No Windows PowerShell:
+Requisitos: Node.js 24 e npm.
 
 ```powershell
-Copy-Item backend\.env.example backend\.env
+cd backend
+npm ci
+Copy-Item .env.example .env
+npm start
 ```
 
-Edite `backend/.env` conforme o ambiente:
+No `.env`, troque `DATABASE_PATH` para `./banco.db` e defina um valor qualquer de teste em `DOCKING_SECRET_MONITOR_IMPRESSORAS`. O servidor responde em `http://localhost:3000`; como a entrada é pelo Gestão, para abrir as telas é preciso um token assinado com o mesmo segredo (ver `backend/tests/sso.js`). `GET /api/saude` responde sem login.
 
-```env
-PORT=3000
-DATABASE_PATH=./banco.db
-SNMP_CONCURRENCY=5
+## Configuração
 
-DOCKING_SECRET_MONITOR_IMPRESSORAS=segredo-compartilhado-com-o-gestao
+Todas as variáveis estão comentadas em `backend/.env.example`. As principais:
 
-ALLOWED_ORIGIN=http://localhost:3000
-```
-
-Importante: sem `DOCKING_SECRET_MONITOR_IMPRESSORAS` ninguem consegue entrar, pois a unica porta de entrada e o SSO do Gestao.
+| Variável | Para que serve |
+|---|---|
+| `DATABASE_PATH` | Arquivo do SQLite (Docker: `/data/banco.db`) |
+| `ALLOWED_ORIGIN` | Domínio de onde as telas são servidas |
+| `DOCKING_SECRET_MONITOR_IMPRESSORAS` | Segredo compartilhado com o Gestão |
+| `GESTAO_URL_TINTA_BRANCA` | Para onde vai quem abre o sistema direto |
+| `FAIXAS_IMPRESSORAS` | Redes aceitas no cadastro e na descoberta de impressoras |
+| `PAGELOG_API_URL`, `PAGELOG_API_TOKEN` | API do PRINTSRV (auditoria e conteúdo das impressões) |
+| `ZABBIX_URL`, `ZABBIX_TOKEN` | Aba Notificações (somente leitura) |
+| `EXPEDIENTE`, `FUSO_HORARIO_HORAS` | Horário usado nos relatórios de disponibilidade |
 
 ### Visualização de impressões (Relatórios → Auditoria de impressão → Conteúdo das impressões)
 
@@ -85,115 +64,68 @@ Mostra o conteúdo das impressões capturadas pelo PRINTSRV, por setor e por pes
 
 Requisitos e acesso:
 
-- O conteúdo só aparece depois que o PRINTSRV passa a capturar e as impressoras recebem a GPO (ver `docs/superpowers/specs/2026-12-07-visualizacao-impressoes-design.md`). Enquanto a parte 2 (captura no PRINTSRV) não existir, a aba fica vazia e não aparece aviso de queda (o PRINTSRV responde 404 para `/api/conteudos`; só erro de rede, timeout ou 5xx contam como PRINTSRV fora do ar). Períodos em que o PRINTSRV estava fora do ar não têm conteúdo.
+- O conteúdo só aparece para impressões que passam pelo PRINTSRV (ver `printsrv/README.md` e `gpo/LEIA-ME.md`). Períodos em que ele estava fora do ar não têm conteúdo.
 - Fica em Relatórios → Auditoria de impressão, no seletor "Conteúdo das impressões" (o outro, "Registros", é a tabela de auditoria de sempre). Precisa da permissão de Relatórios e da marca própria. O seletor só aparece para quem tem a marca: marque "Ver o conteúdo das impressões (somente TI)" em Usuários → Editar permissões. O perfil Administrador não concede isso automaticamente. Só quem já tem a marca (ou está em `IMPRESSOES_LIBERADORES`) pode concedê-la ou retirá-la; cada alteração é registrada no log. Ao retirar, as sessões do usuário são encerradas na hora; ao conceder, vale no próximo login. A lista mostra no máximo as 500 impressões mais recentes do filtro.
 - Guardar conteúdo de impressão é tratamento de dado pessoal (LGPD). Antes de liberar para mais pessoas, a gestão deve aprovar e os funcionários devem ser informados.
 
-## Execucao Local
-
-Instale as dependencias:
+## Docker
 
 ```bash
-cd backend
-npm install
+APP_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 ```
 
-Inicie o servidor:
+O contêiner atende só em `http://127.0.0.1:3001`, atrás do proxy do servidor. O banco e o conteúdo das impressões ficam no volume `db_data` (`/data`).
 
-```bash
-npm start
-```
-
-Acesse no navegador:
-
-```text
-http://localhost:3000
-```
-
-Credenciais padrao, caso mantidas no `.env` local:
-
-```text
-Usuario: admin
-Senha: troque-esta-senha
-```
-
-## Execucao no Windows pelo Script
-
-Na raiz do projeto, execute:
-
-```bat
-run-local-server.cmd
-```
-
-O script inicia o backend na porta `3000` e grava logs em `logs/`.
-
-## Execucao com Docker
-
-Crie ou ajuste `backend/.env` e execute:
-
-```bash
-docker compose up -d --build
-```
-
-Acesse:
-
-```text
-http://localhost:3000
-```
-
-O banco SQLite fica persistido no volume Docker `db_data`, mapeado internamente para `/data/banco.db`.
-
-Para parar:
-
-```bash
-docker compose down
-```
+**Antes de atualizar a produção, faça um backup** (`backup/LEIA-ME.md`): a primeira subida pode converter dados do banco, e voltar de versão exige restaurá-lo. Não copie só o `banco.db` com o sistema no ar, porque os dados recentes ficam no `banco.db-wal`.
 
 ## Testes
 
-Execute os testes do backend:
-
 ```bash
-cd backend
-npm test
+# Backend
+cd backend && npm ci && npm test
+
+# PRINTSRV (precisa de Python 3.12 e Pillow) e scripts shell
+python -m unittest discover -s printsrv/tests
+for t in printsrv/tests/test_*.sh backup/tests/test_*.sh; do bash "$t"; done
 ```
 
-## Principais Telas
+```powershell
+# GPO: Windows PowerShell 5.1 com Pester 3.4.0 (o Pester 5 não aceita a sintaxe destes testes)
+Import-Module Pester -RequiredVersion 3.4.0
+Invoke-Pester gpo\tests
+.\gpo\tests\conferir-sintaxe.ps1
+```
 
-- `sessao.html`: aviso de sessao encerrada, com link para abrir o sistema pelo Gestao.
-- `admin.html`: tela principal de impressoras (lista e ficha): busca, filtros, indicadores, suprimentos, previsão, estoque, histórico de 30 dias e contador (os dois últimos só com permissão de Relatórios).
-- `dispositivos.html`: lista e manutencao das impressoras.
-- `cadastrar.html`: cadastro de novos equipamentos.
-- `dashboard.html`, `tinta.html`, `monitor.html`: endereços antigos; redirecionam para `admin.html`.
-- `estoque.html`: controle de suprimentos.
-- `usuarios.html`: gerenciamento de usuarios.
-- `relatorios.html`: relatorios tecnicos e operacionais.
-- `impressoes.html`: endereço antigo; redireciona para Relatórios → Auditoria de impressão, onde fica a visualização de impressões capturadas (somente TI, ver acima).
+Sem Ghostscript instalado, alguns testes do PRINTSRV são pulados. O GitHub Actions (`.github/workflows/testes.yml`) roda tudo isso e monta a imagem do Tinta Branca a cada push.
 
-## Principais Rotas da API
+## Telas
 
-- `GET /api/dashboard`: dados do painel principal.
-- `GET /api/impressoras`: lista impressoras cadastradas.
-- `POST /api/impressoras`: cadastra impressora.
-- `PUT /api/impressoras/:id`: atualiza impressora.
-- `DELETE /api/impressoras/:id`: remove impressora.
-- `GET /api/estoque`: consulta estoque.
-- `POST /api/estoque`: atualiza estoque.
-- `GET /api/auth/sso?token=...`: entrada pelo Gestao (token JWT de acoplamento).
-- `GET /api/auth/verify`: valida sessao autenticada.
-- `GET /api/usuarios`: lista usuarios.
-- `POST /api/usuarios`: cria usuario.
-- `PUT /api/usuarios/:id`: atualiza usuario.
-- `GET /api/descobrir?ip=...`: descobre informacoes de impressora por IP.
-- `GET /api/relatorios/impressoras`: relatorio de ficha tecnica.
-- `GET /api/relatorios/paginas/:id`: relatorio de paginas impressas.
-- `GET /api/relatorios/tinta/:id`: historico de tinta.
-- `GET /api/relatorios/disponibilidade`: disponibilidade das impressoras.
-- `GET /api/relatorios/estoque`: estoque versus consumo.
+- `admin.html`: Impressoras, em lista e ficha (níveis, previsão, estoque, alertas, histórico).
+- `notificacoes.html`: alertas do Zabbix para as impressoras.
+- `dispositivos.html` e `cadastrar.html`: cadastro das impressoras.
+- `estoque.html`: suprimentos.
+- `relatorios.html`: ficha técnica, páginas, consumo, trocas de toner, disponibilidade, estoque e auditoria de impressão.
+- `usuarios.html`: contas e permissões.
+- `sessao.html`: aviso de sessão encerrada, com o link do Gestão.
+- `index.html`, `dashboard.html`, `tinta.html`, `monitor.html`, `impressoes.html`: endereços antigos, que redirecionam.
 
-## Observacoes de Producao
+## Rotas da API
 
-- Use um valor forte em `DOCKING_SECRET_MONITOR_IMPRESSORAS`.
-- Configure `ALLOWED_ORIGIN` com o dominio real do frontend.
-- Garanta backup periodico do arquivo SQLite definido em `DATABASE_PATH`.
-- Verifique se as impressoras permitem consulta SNMP pela rede do servidor.
+Todas exigem sessão, menos `/api/saude` e `/api/auth/sso`.
+
+| Rota | Métodos |
+|---|---|
+| `/api/saude` | GET (ver `docs/monitoramento-externo.md`) |
+| `/api/auth/sso`, `/api/auth/verify` | GET |
+| `/api/auth/logout` | POST |
+| `/api/dashboard` | GET |
+| `/api/impressoras`, `/api/impressoras/:id` | GET, POST, PUT, DELETE |
+| `/api/impressoras/:id/imprimir` | POST |
+| `/api/descobrir?ip=` | GET |
+| `/api/estoque`, `/api/estoque/:id` | GET, POST, DELETE |
+| `/api/estoque/modelos` | GET |
+| `/api/estoque/ajuste`, `/api/estoque/zerar` | POST |
+| `/api/usuarios`, `/api/usuarios/:id` | GET, POST, PUT, DELETE |
+| `/api/notificacoes`, `/api/notificacoes/lidas` | GET, POST |
+| `/api/impressoes`, `/api/impressoes/setores`, `/api/impressoes/:id/arquivo/:n` | GET |
+| `/api/relatorios/...` | GET: `impressoras`, `paginas/:id`, `tinta/:id`, `disponibilidade`, `estoque`, `auditoria`, `impressoes-setor`; GET e POST: `trocas-toner` |
