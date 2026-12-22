@@ -1298,7 +1298,7 @@ app.get('/api/usuarios', exigirPermissao('usuarios'), (req, res) => {
 // prévio, o SSO cria o usuário como operador só com o painel).
 //
 // Travas para a permissão 'usuarios' não virar admin:
-// - só admin cria admin, muda perfil ou mexe numa conta admin;
+// - só admin cadastra contas, muda perfil ou mexe numa conta admin;
 // - ninguém muda o próprio perfil, permissões ou situação, nem exclui a própria conta;
 // - quem não é admin só concede permissões que ele mesmo tem (o que o alvo já tinha pode ficar);
 // - ninguém liga ver_impressoes para si;
@@ -1327,16 +1327,13 @@ const MSG_PROPRIA_CONTA = 'Você não pode alterar o próprio perfil, permissõe
 const MSG_ULTIMO_ADMIN = 'Não é possível deixar o sistema sem nenhum administrador ativo.';
 
 app.post('/api/usuarios', exigirPermissao('usuarios'), async (req, res) => {
+    if (!ehAdmin(req.adminUser)) return res.status(403).json({ erro: MSG_SO_ADMIN });
     const { nome, usuario, perfil, permissoes } = req.body;
     const login = normalizarLogin(usuario);
     if (typeof nome !== 'string' || !nome.trim() || !login) return res.status(400).json({ erro: 'Nome e usuário são obrigatórios.' });
     if (perfil !== undefined && !PERFIS.includes(perfil)) return res.status(400).json({ erro: MSG_PERFIL });
-    if (!ehAdmin(req.adminUser) && perfil === 'admin') return res.status(403).json({ erro: MSG_SO_ADMIN });
-    const perfilFinal = perfilDe({ perfil });
-    const permsFinal = permissoesDe({ perfil, permissoes });
-    if (concedeAlemDoProprio(req.adminUser, permsFinal)) return res.status(403).json({ erro: MSG_ALEM_DO_PROPRIO });
     try {
-        const id = await criarConta({ nome: nome.trim(), login, perfil: perfilFinal, permissoes: permsFinal });
+        const id = await criarConta({ nome: nome.trim(), login, perfil: perfilDe({ perfil }), permissoes: permissoesDe({ perfil, permissoes }) });
         if (id === null) return res.status(409).json({ erro: 'Usuário já existe.' });
         res.status(201).json({ ok: true, id });
     } catch { res.status(500).json({ erro: 'Erro interno.' }); }

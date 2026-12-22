@@ -104,14 +104,15 @@ describe('permissão "usuarios" não vira admin', () => {
         expect(r.status).toBe(403);
     });
 
-    test('operador não cria admin (sem perfil informado vira operador; perfil admin é recusado)', async () => {
+    test('operador não cadastra contas, com nenhum perfil', async () => {
         const admin = await entrarViaSSO(app, nome('adm'));
         const op = await operador(admin, ['usuarios']);
-        const semPerfil = nome('criado');
-        expect((await request(app).post('/api/usuarios').set(auth(op.sessao)).send({ nome: 'X', usuario: semPerfil })).status).toBe(201);
-        expect((await usuarioPorLogin(semPerfil)).perfil).toBe('operador');
-        const comAdmin = await request(app).post('/api/usuarios').set(auth(op.sessao)).send({ nome: 'Y', usuario: nome('criado'), perfil: 'admin' });
-        expect(comAdmin.status).toBe(403);
+        for (const extra of [{}, { perfil: 'operador', permissoes: ['usuarios'] }, { perfil: 'admin' }]) {
+            const login = nome('criado');
+            const r = await request(app).post('/api/usuarios').set(auth(op.sessao)).send({ nome: 'X', usuario: login, ...extra });
+            expect(r.status).toBe(403);
+            expect(await usuarioPorLogin(login)).toBeUndefined();
+        }
     });
 
     test('operador não altera, desativa nem exclui um admin', async () => {

@@ -151,12 +151,9 @@ describe('login do SSO', () => {
 });
 
 describe('quem tem a permissão "usuarios"', () => {
-    test('não concede o que não tem, no cadastro nem na edição', async () => {
+    test('não concede o que não tem', async () => {
         const op = await operador(['usuarios', 'dashboard']);
         const alvo = await operador(['dashboard']);
-        const login = nome('novo');
-        expect((await post(op.sessao, { nome: 'X', usuario: login, permissoes: ['estoque'] })).status).toBe(403);
-        expect(await porLogin(login)).toBeUndefined();
         expect((await put(op.sessao, alvo.id, { permissoes: ['dashboard', 'estoque'] })).status).toBe(403);
         expect((await put(op.sessao, alvo.id, { perfil: 'operador', permissoes: ['relatorios'] })).status).toBe(403);
         expect(JSON.parse((await porLogin(alvo.login)).permissoes)).toEqual(['dashboard']);
