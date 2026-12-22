@@ -1,7 +1,20 @@
+# Contexto da imagem do Tinta Branca: nada entra, salvo o que está liberado aqui.
+*
+!backend
+!frontend
+
 backend/node_modules
-*.db
-.git
-backend/.env
 backend/tests
-ecosystem.config.js
-docs
+backend/impressoes
+backend/ecosystem.config.js
+frontend/assets
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.db.gz
+**/*.log
+**/*.pem
+**/*.key
+**/*.bak
+**/.git*

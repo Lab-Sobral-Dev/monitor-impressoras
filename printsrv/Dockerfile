@@ -1,6 +1,6 @@
 # GhostPCL (gpcl6): lê o PCL/PCL XL dos drivers originais para a Auditoria (filas -driver).
 # A Artifex não publica binário Linux desde a 10.0.0: compilado do código-fonte oficial, com hash conferido.
-FROM ubuntu:24.04 AS gpcl6
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS gpcl6
 ARG GHOSTPDL_VERSAO=10.08.1
 ARG GHOSTPDL_TAG=gs10081
 ARG GHOSTPDL_SHA256=f90074d56cd9dd7577b3b9e23116f238b8fcc33b4fb8f6b077e8d135052e716c
@@ -15,7 +15,7 @@ RUN apt-get update && \
     make -j"$(nproc)" gpcl6 && \
     install -m 0755 bin/gpcl6 /usr/local/bin/gpcl6
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \

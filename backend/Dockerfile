@@ -1,12 +1,14 @@
-FROM node:24-alpine
-
+# Versão + digest: o build é sempre o mesmo. O Dependabot propõe a troca do digest.
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS dependencias
+# Só para compilar o sqlite3 se não houver binário pronto; não vai para a imagem final
 RUN apk add --no-cache python3 make g++
-
 WORKDIR /app/backend
-
 COPY backend/package*.json ./
 RUN npm ci --omit=dev
 
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+WORKDIR /app/backend
+COPY --from=dependencias /app/backend/node_modules ./node_modules
 COPY backend ./
 COPY frontend /app/frontend
 

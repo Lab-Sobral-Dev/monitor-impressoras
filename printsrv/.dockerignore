@@ -1,0 +1,9 @@
+# O contexto é a pasta ~/printserver do servidor, que também guarda o .env e os backups.
+# Nada entra, salvo o que o Dockerfile copia.
+*
+!*.py
+!filas.sh
+!filas.conf
+!smb.conf
+!krb5.conf
+!supervisord.conf

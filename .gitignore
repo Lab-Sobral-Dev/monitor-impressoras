@@ -1,13 +1,33 @@
 backend/node_modules/
+
+# Banco, conteúdo das impressões e backups: nunca no repositório (ele é público)
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+*.db.gz
 backend/impressoes/
-.claude/
-*.log
+backups/
+*.tgz
+*.tar.gz
+
+# Segredos
+.env
+.env.*
+!.env.example
+*token*
+!docs/*token*.md
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
 ecosystem.config.js
-backend/.env
+
+# Locais
+*.log
+.claude/
 .playwright-mcp/
 .superpowers/
-printsrv/.env
 __pycache__/
