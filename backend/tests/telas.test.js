@@ -210,3 +210,9 @@ test('visualizador: o arquivo é aberto sempre como PDF ou JPEG, nunca como pág
     for (const tipo of ['pdf', 'html', '', null]) expect(t.js(`tipoDoArquivo(${JSON.stringify(tipo)})`)).toBe('application/pdf');
     expect(ler('relatorios.html')).toMatch(/new Blob\(\[await r\.arrayBuffer\(\)\], \{ type: tipoDoArquivo\(x\.tipo\) \}\)/);
 });
+
+test('o formulário de nova conta começa em Operador', () => {
+    const opcoes = [.../<select id="uPerfil"[\s\S]*?<\/select>/.exec(ler('usuarios.html'))[0].matchAll(/<option value="(\w+)"/g)].map(m => m[1]);
+    expect(opcoes).toEqual(['operador', 'admin']);
+    expect(ler('usuarios.html')).not.toMatch(/getElementById\('uPerfil'\)\.value = 'admin'/);
+});
