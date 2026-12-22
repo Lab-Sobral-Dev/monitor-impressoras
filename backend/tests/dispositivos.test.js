@@ -59,7 +59,10 @@ describe('tipo, material e comunidade', () => {
             .send({ tipo: 'Mono', material: 'Toner', comunidade: 'interna' });
         expect(res.status).toBe(200);
         const [imp] = (await request(app).get('/api/impressoras').set(await auth())).body;
-        expect(imp).toMatchObject({ tipo: 'Mono', material: 'Toner', comunidade: 'interna' });
+        expect(imp).toMatchObject({ tipo: 'Mono', material: 'Toner' });
+        // a API não devolve o valor da comunidade: confere direto no banco
+        const gravada = await new Promise((ok, no) => db.get('SELECT comunidade FROM impressoras WHERE id = ?', [id], (e, r) => e ? no(e) : ok(r)));
+        expect(gravada.comunidade).toBe('interna');
     });
 
     it('recusa valores fora da lista', async () => {

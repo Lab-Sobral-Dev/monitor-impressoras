@@ -195,7 +195,7 @@
         <td style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${ehUSB(p) ? '' : `<a class="btn-tinta" href="http://${esc(p.ip)}" target="_blank" rel="noopener">🔗 Interface</a>
           <button class="btn-print" data-id="${p.id}" data-nome="${esc(p.modelo||'Impressora')}" onclick="abrirImpressao(this)">▶ Imprimir</button>`}
-          <button class="btn-edit" data-id="${p.id}" data-fab="${esc(p.fabricante||'')}" data-mod="${esc(p.modelo||'')}" data-ip="${esc(p.ip||'')}" data-conexao="${esc(p.conexao||'rede')}" data-estoque="${esc(p.estoque_modelo||'')}" data-serie="${esc(p.numero_serie||'')}" data-loc="${esc(p.localizacao||'')}" data-tipo="${esc(p.tipo||'Colorido')}" data-material="${esc(p.material||'Toner')}" data-comunidade="${esc(p.comunidade||'public')}" onclick="abrirEdicao(this)">✏️ Editar</button>
+          <button class="btn-edit" data-id="${p.id}" data-fab="${esc(p.fabricante||'')}" data-mod="${esc(p.modelo||'')}" data-ip="${esc(p.ip||'')}" data-conexao="${esc(p.conexao||'rede')}" data-estoque="${esc(p.estoque_modelo||'')}" data-serie="${esc(p.numero_serie||'')}" data-loc="${esc(p.localizacao||'')}" data-tipo="${esc(p.tipo||'Colorido')}" data-material="${esc(p.material||'Toner')}" data-comunidade="${esc(p.comunidade||'')}" onclick="abrirEdicao(this)">✏️ Editar</button>
           <button class="btn-del" onclick="del(${p.id})">✕</button>
         </td>
       </tr>`).join('');
@@ -213,7 +213,9 @@
     document.getElementById('editLocalizacao').value = btn.dataset.loc;
     document.getElementById('editTipo').value        = btn.dataset.tipo;
     document.getElementById('editMaterial').value    = btn.dataset.material;
-    document.getElementById('editComunidade').value  = btn.dataset.comunidade;
+    // O servidor não devolve o valor gravado; vazio = manter
+    document.getElementById('editComunidade').value  = '';
+    document.getElementById('editComunidade').placeholder = btn.dataset.comunidade ? btn.dataset.comunidade + ' (deixe vazio para manter)' : 'public';
     document.getElementById('modalEdit').classList.add('open');
   }
 
@@ -236,7 +238,7 @@
     const estoque_modelo = document.getElementById('editEstoque').value.trim();
     const tipo        = document.getElementById('editTipo').value;
     const material    = document.getElementById('editMaterial').value;
-    const comunidade  = document.getElementById('editComunidade').value.trim() || 'public';
+    const comunidade  = document.getElementById('editComunidade').value.trim() || undefined;
     if (conexao === 'rede' && !ip) { showToast('Preencha o IP ou escolha conexão USB', true); return; }
     if (!modelo) { showToast('Preencha o Modelo/Setor', true); return; }
     try {

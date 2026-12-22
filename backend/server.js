@@ -159,8 +159,9 @@ function refreshDashCache(rows) {
 
 async function atualizarDashCache(rows) {
     const estoquePorModelo = await carregarEstoquePorModelo();
-    const resultados = await Promise.all(rows.map(async (imp) => {
-        const snmpData = ehUSB(imp) ? SEM_MONITORAMENTO : await obterDadosSNMP(imp.ip, imp.comunidade);
+    // A comunidade só serve para esta leitura: não entra no cache nem nas respostas
+    const resultados = await Promise.all(rows.map(async ({ comunidade, ...imp }) => {
+        const snmpData = ehUSB(imp) ? SEM_MONITORAMENTO : await obterDadosSNMP(imp.ip, comunidade);
         const grupoEstoque = modeloDeEstoque(imp);
         return {
             ...imp, material: imp.material || 'Toner', tipo: imp.tipo || 'Colorido', ...snmpData,
@@ -1011,6 +1012,7 @@ async function coletarImpressoesAgora() {
 
 // ── Rotas ─────────────────────────────────────────────────────────────────────
 
+// Uso interno: a comunidade é retirada em atualizarDashCache antes de ir para o cache
 const SQL_PAINEL = 'SELECT id, nome, ip, modelo, localizacao, comunidade, tipo, material, numero_serie, conexao, estoque_modelo FROM impressoras';
 
 // Dados do painel (cache de 1 min); espera a atualização se ainda não houver
@@ -1058,10 +1060,18 @@ app.get('/api/dashboard', exigirAlgumaPermissao(['dashboard', 'estoque']), (req,
     });
 });
 
+// Quem cadastra impressoras vê só que há uma comunidade gravada, nunca o valor
+const MASCARA_COMUNIDADE = '••••••';
+
 app.get('/api/impressoras', exigirAlgumaPermissao(['impressoras', 'estoque', 'relatorios']), (req, res, next) => {
     db.all('SELECT id, nome AS fabricante, ip, modelo, localizacao, comunidade, tipo, material, numero_serie, conexao, estoque_modelo FROM impressoras ORDER BY id ASC', [], (err, rows) => {
         if (err) return next(err);
-        res.json(rows.map(r => ({ ...r, estoque_modelo_efetivo: modeloDeEstoque(r) })));
+        const cadastra = temPermissao(req.adminUser, 'impressoras');
+        res.json(rows.map(({ comunidade, ...r }) => ({
+            ...r,
+            ...(cadastra && { comunidade: comunidade ? MASCARA_COMUNIDADE : null }),
+            estoque_modelo_efetivo: modeloDeEstoque(r)
+        })));
     });
 });
 
@@ -1092,6 +1102,8 @@ app.put('/api/impressoras/:id', exigirPermissao('impressoras'), (req, res, next)
     db.get('SELECT * FROM impressoras WHERE id = ?', [req.params.id], async (err, existing) => {
         if (err) { console.error(err); return next(err); }
         if (!existing) return res.status(404).json({ erro: 'Impressora não encontrada' });
+        // Vazia ou com a máscara = manter a atual
+        const comunidadeNova = String(comunidade ?? '').trim().replace(MASCARA_COMUNIDADE, '');
         const conexaoFinal = conexao ?? existing.conexao ?? 'rede';
         const ipFinal = conexaoFinal === 'usb' ? null : (String(ip ?? existing.ip ?? '').trim() || null);
         if (!ipFinal && conexaoFinal === 'rede') return res.status(400).json({ erro: 'ip é obrigatório para impressora de rede' });
@@ -1104,7 +1116,7 @@ app.put('/api/impressoras/:id', exigirPermissao('impressoras'), (req, res, next)
                 (modelo      ?? existing.modelo)?.trim?.()  ?? existing.modelo,
                 ipFinal,
                 (localizacao ?? existing.localizacao)?.trim?.() ?? existing.localizacao,
-                comunidade   ?? existing.comunidade,
+                comunidadeNova || existing.comunidade,
                 tipo         ?? existing.tipo,
                 material     ?? existing.material,
                 numero_serie === undefined ? existing.numero_serie : (numero_serie?.trim() || null),
@@ -1519,9 +1531,10 @@ app.get('/api/descobrir', limiterDescoberta, exigirPermissao('impressoras'), asy
 app.get('/api/relatorios/impressoras', exigirPermissao('relatorios'), async (req, res, next) => {
     try {
         const painel = await painelAtual();
+        const comunidades = new Map((await consultarTodos('SELECT id, comunidade FROM impressoras')).map(r => [r.id, r.comunidade]));
         const resultados = await Promise.all(painel.map(async imp => ({
             ...imp,
-            paginas_total: ehUSB(imp) || !imp.online ? null : await obterContadorPaginas(imp.ip, imp.comunidade || 'public')
+            paginas_total: ehUSB(imp) || !imp.online ? null : await obterContadorPaginas(imp.ip, comunidades.get(imp.id) || 'public')
         })));
         resultados.sort((a, b) => String(a.nome).localeCompare(String(b.nome)) || String(a.localizacao).localeCompare(String(b.localizacao)));
         res.json(resultados);
