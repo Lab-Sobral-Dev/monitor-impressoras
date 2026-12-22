@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup do banco e dos volumes (tinta-branca-backup)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/tinta-branca-backup/backup.sh fazer
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

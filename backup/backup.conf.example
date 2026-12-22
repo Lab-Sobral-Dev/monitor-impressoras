@@ -1,0 +1,27 @@
+# Copiar para /etc/tinta-branca-backup.conf (root, 0600) e ajustar. Sem senhas aqui.
+
+# ---- Tinta Branca (.214) ----
+NOME=tinta-branca
+# Backups locais; de preferência em outro disco
+PASTA=/var/backups/tinta-branca
+# Nomes reais: "docker ps" e "docker volume ls"
+CONTEINER_BANCO=monitor-impressoras-app-1
+VOLUME_BANCO=monitor-impressoras_db_data
+VOLUMES="monitor-impressoras_db_data"
+# Para NÃO levar o conteúdo das impressões (dado pessoal, e o que mais ocupa espaço):
+# EXCLUIR="./impressoes"
+EXCLUIR=""
+
+# ---- PRINTSRV (.216): usar estas linhas no lugar das de cima ----
+# NOME=printsrv
+# PASTA=/var/backups/printsrv
+# CONTEINER_BANCO=
+# VOLUME_BANCO=
+# VOLUMES="printserver_printserver_cups_config printserver_printserver_samba_state printserver_printserver_cups_logs printserver_printserver_captura"
+
+# Cópia para fora do servidor (obrigatória): usuario@servidor:/pasta (ssh com chave)
+# ou uma pasta de rede já montada (ex.: /mnt/backup)
+DESTINO=
+RETENCAO_DIAS=30
+# Nunca deixa menos que isto, mesmo que todos tenham passado da retenção
+MANTER_MINIMO=7

@@ -5,3 +5,4 @@ printsrv/** text eol=lf
 *.png binary
 *.tgz binary
 gpo/** text eol=crlf
+backup/** text eol=lf

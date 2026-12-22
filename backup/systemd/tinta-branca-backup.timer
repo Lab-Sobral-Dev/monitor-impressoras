@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup diário às 02:30
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=10min
+# Servidor desligado às 02:30: faz ao ligar
+Persistent=true
+
+[Install]
+WantedBy=timers.target
