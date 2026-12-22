@@ -102,6 +102,50 @@ test('lista traz forma esperada, exclui em andamento e usa modelo/fila', async (
     expect(pcp.body.registros.map(r => r.documento)).toEqual(['Pedido']);
 });
 
+describe('documento sem páginas (formato próprio do fabricante): usa a contagem da impressora', () => {
+    const FILA = 'recepcao-driver';
+    const contar = (job, paginas, em, fila = FILA) => run(
+        'INSERT INTO impressoes (impressora, usuario, job_id, paginas, copias, documento, registrado_em) VALUES (?,?,?,?,1,?,?)',
+        [fila, 'zz.driver', job, paginas, 'x', em]);
+    const conteudo = (job, documento, em, paginas = null) =>
+        inserir({ job, fila: FILA, ip: '10.99.0.1', usuario: 'zz.driver', documento, em, paginas });
+
+    beforeAll(async () => {
+        const em = iso(1);
+        await conteudo(801, 'Contado depois', em);
+        await contar(801, 4, iso(1.01));
+        await conteudo(802, 'Contado no PDF', em, 3);
+        await contar(802, 9, em);
+        await conteudo(803, 'Contador parado', em);
+        await contar(803, 0, em);
+        await conteudo(804, 'Sem contagem', em);
+        await contar(804, 6, em, 'producao-driver');   // mesmo número, outra fila
+        await conteudo(805, 'Numero repetido', em);
+        await contar(805, 50, iso(5));                 // mesmo número, trabalho de outro dia
+        await contar(805, 2, em);
+        await conteudo(806, 'So contagem antiga', em);
+        await contar(806, 70, iso(5));
+    });
+
+    test('a lista mostra a contagem do mesmo trabalho e mantém o traço quando não há', async () => {
+        const res = await request(app).get('/api/impressoes').query({ usuario: 'zz.driver' }).set(auth(sessao));
+        expect(Object.fromEntries(res.body.registros.map(r => [r.documento, r.paginas]))).toEqual({
+            'Contado depois': 4,
+            'Contado no PDF': 3,
+            'Contador parado': null,
+            'Sem contagem': null,
+            'Numero repetido': 2,
+            'So contagem antiga': null
+        });
+    });
+
+    test('os totais por setor e por pessoa somam essas páginas, sem repetir documento', async () => {
+        const res = await request(app).get('/api/impressoes/setores').set(auth(sessao));
+        const pessoas = res.body.flatMap(s => s.pessoas).filter(p => p.usuario === 'zz.driver');
+        expect(pessoas).toEqual([{ usuario: 'zz.driver', total: 6, paginas: 9 }]);
+    });
+});
+
 test('busca encontra pelo nome do documento', async () => {
     const res = await request(app).get('/api/impressoes').query({ busca: 'Relatorio Mens' }).set(auth(sessao));
     expect(res.body.registros.map(r => r.documento)).toEqual(['Relatorio Mensal']);

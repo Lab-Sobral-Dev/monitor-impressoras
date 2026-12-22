@@ -1643,13 +1643,21 @@ function limitePeriodoImpressoes(valor) {
 const SQL_SETOR_CONTEUDO = sqlSetorDaFila('c.fila');
 const SQL_MODELO_IMPRESSORA = `(SELECT NULLIF(TRIM(p.modelo), '') FROM impressoras p
     WHERE p.ip = c.ip_destino AND COALESCE(p.conexao, 'rede') <> 'usb' ORDER BY p.id LIMIT 1)`;
+// Documento em formato próprio do fabricante (UFR II, ESC/P-R...) chega sem páginas: vale a contagem da
+// impressora para o mesmo trabalho. O número do trabalho se repete com o tempo: só casa com até 1 dia de
+// diferença, o mais próximo. Contagem 0 = o contador não andou (desconhecida).
+const FORMATO_ISO = "'%Y-%m-%dT%H:%M:%fZ'";
+const SQL_PAGINAS_CONTEUDO = `COALESCE(c.paginas, (SELECT i.paginas FROM impressoes i
+    WHERE i.impressora = c.fila AND i.job_id = c.job_id AND i.paginas > 0
+      AND i.registrado_em BETWEEN strftime(${FORMATO_ISO}, c.impresso_em, '-1 day') AND strftime(${FORMATO_ISO}, c.impresso_em, '+1 day')
+    ORDER BY ABS(julianday(i.registrado_em) - julianday(c.impresso_em)) LIMIT 1))`;
 
 app.get('/api/impressoes/setores', exigirVerImpressoes, async (req, res, next) => {
     try {
         // total = documentos impressos; paginas = soma das páginas (página desconhecida conta 0)
         const linhas = await consultarTodos(
             `SELECT ${SQL_SETOR_CONTEUDO} AS setor, c.usuario AS usuario, COUNT(*) AS total,
-                    COALESCE(SUM(c.paginas), 0) AS paginas
+                    COALESCE(SUM(${SQL_PAGINAS_CONTEUDO}), 0) AS paginas
              FROM impressoes_conteudo c
              WHERE c.arquivos IS NOT NULL AND c.impresso_em >= ?
              GROUP BY setor, c.usuario`,
@@ -1690,7 +1698,7 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
             params.push(String(req.query.setor));
         }
         const linhas = await consultarTodos(
-            `SELECT c.id, c.usuario, c.documento, c.paginas, c.tipo, c.arquivos, c.impresso_em,
+            `SELECT c.id, c.usuario, c.documento, ${SQL_PAGINAS_CONTEUDO} AS paginas, c.tipo, c.arquivos, c.impresso_em,
                     ${SQL_SETOR_CONTEUDO} AS setor,
                     COALESCE(${SQL_MODELO_IMPRESSORA}, c.fila) AS impressora
              FROM impressoes_conteudo c
