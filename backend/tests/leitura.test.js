@@ -74,6 +74,7 @@ describe('limparHistoricoAntigo', () => {
 
     beforeAll(async () => {
         await dbReady;
+        await run("INSERT INTO impressoras (id, nome, ip, modelo) VALUES (999, 'X', '192.168.1.99', 'M')");
         for (const d of [10, 400, 800]) {
             await run('INSERT INTO historico_tinta (impressora_id, cor, percentual, coletado_em) VALUES (999, ?, 50, ?)', ['Preto', haDias(d)]);
             await run('INSERT INTO historico_status (impressora_id, online, registrado_em) VALUES (999, 1, ?)', [haDias(d)]);

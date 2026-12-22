@@ -1,5 +1,4 @@
 const express      = require('express');
-const sqlite3      = require('sqlite3').verbose();
 const net          = require('net');
 const http         = require('http');
 const helmet       = require('helmet');
@@ -16,6 +15,7 @@ const {
     interpretarSuprimentos, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
     normalizarSerie, serieDivergente, SEM_MONITORAMENTO
 } = require('./lib/leitura-impressora');
+const { abrirBanco } = require('./lib/banco');
 const { gerarPDF } = require('./lib/pdf');
 const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const { aplicarCorrecoesCadastro } = require('./lib/correcoes-cadastro');
@@ -360,7 +360,7 @@ async function provisionarUsuarioAcoplado(sub, nomeExibicao) {
 
 // ── Banco de dados ────────────────────────────────────────────────────────────
 const DB_PATH = process.env.DATABASE_PATH || './banco.db';
-const db = new sqlite3.Database(DB_PATH);
+const db = abrirBanco(DB_PATH);
 
 // Auditoria de impressão por usuário (page_log do CUPS via PRINTSRV/.216).
 // Ausente = coleta desativada, nunca falha silenciosamente com erro de rede.
@@ -688,34 +688,49 @@ app.use((req, res, next) => {
 app.use(express.static(publicDir, { setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
 
 async function coletarHistorico() {
-    db.all("SELECT id, ip, comunidade, numero_serie FROM impressoras WHERE conexao <> 'usb'", [], async (err, rows) => {
-        if (err) return;
-        if (!rows.length) { registrarColetaSnmp(); return; }
-        const agora = new Date().toISOString();
-        for (const imp of rows) {
+    let impressoras;
+    try {
+        impressoras = await consultarTodos("SELECT id, ip, comunidade, numero_serie FROM impressoras WHERE conexao <> 'usb'");
+    } catch (err) {
+        console.error('Coleta das impressoras:', err.message);
+        return;
+    }
+    if (!impressoras.length) { registrarColetaSnmp(); return; }
+    const agora = new Date().toISOString();
+    for (const imp of impressoras) {
+        try {
             const [snmpData, paginas] = await Promise.all([
                 obterDadosSNMP(imp.ip, imp.comunidade),
                 obterContadorPaginas(imp.ip, imp.comunidade)
             ]);
-            // O contador de páginas ter respondido também prova que a impressora estava ligada
-            // (o bug antigo das monocromáticas gravava "offline" com o contador lido normalmente).
-            db.run('INSERT INTO historico_status (impressora_id, online, registrado_em) VALUES (?, ?, ?)',
-                [imp.id, snmpData.online || paginas !== null ? 1 : 0, agora]);
-            // Primeira leitura grava o nº de série; depois disso, série diferente = aparelho trocado
-            if (!normalizarSerie(imp.numero_serie) && snmpData.serie_detectada) {
-                db.run('UPDATE impressoras SET numero_serie = ? WHERE id = ?', [snmpData.serie_detectada, imp.id]);
-            }
-            for (const s of (snmpData.suprimentos || [])) {
-                db.run('INSERT INTO historico_tinta (impressora_id, cor, percentual, coletado_em) VALUES (?, ?, ?, ?)',
-                    [imp.id, s.nome, s.percentual, agora]);
-            }
-            if (paginas !== null) {
-                db.run('INSERT INTO historico_paginas (impressora_id, paginas_total, coletado_em) VALUES (?, ?, ?)',
-                    [imp.id, paginas, agora]);
-            }
+            await gravarLeitura(imp, snmpData, paginas, agora);
+        } catch (err) {
+            // Uma impressora com erro (ex.: excluída no meio da coleta) não interrompe as outras
+            console.error(`Coleta da impressora ${imp.id}:`, err.message);
         }
-        registrarColetaSnmp();
-        await atualizarLeiturasParadas();
+    }
+    registrarColetaSnmp();
+    await atualizarLeiturasParadas();
+}
+
+function gravarLeitura(imp, snmpData, paginas, agora) {
+    return db.transacao(async t => {
+        // O contador de páginas ter respondido também prova que a impressora estava ligada
+        // (o bug antigo das monocromáticas gravava "offline" com o contador lido normalmente).
+        await t.executar('INSERT INTO historico_status (impressora_id, online, registrado_em) VALUES (?, ?, ?)',
+            [imp.id, snmpData.online || paginas !== null ? 1 : 0, agora]);
+        // Primeira leitura grava o nº de série; depois disso, série diferente = aparelho trocado
+        if (!normalizarSerie(imp.numero_serie) && snmpData.serie_detectada) {
+            await t.executar('UPDATE impressoras SET numero_serie = ? WHERE id = ?', [snmpData.serie_detectada, imp.id]);
+        }
+        for (const s of (snmpData.suprimentos || [])) {
+            await t.executar('INSERT INTO historico_tinta (impressora_id, cor, percentual, coletado_em) VALUES (?, ?, ?, ?)',
+                [imp.id, s.nome, s.percentual, agora]);
+        }
+        if (paginas !== null) {
+            await t.executar('INSERT INTO historico_paginas (impressora_id, paginas_total, coletado_em) VALUES (?, ?, ?)',
+                [imp.id, paginas, agora]);
+        }
     });
 }
 
@@ -728,13 +743,7 @@ async function coletarHistorico() {
 
 let leiturasParadas = new Map(); // impressora_id → resultado de detectarLeituraParada
 
-function consultarTodos(sql, params = []) {
-    return new Promise((resolve, reject) => db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows)));
-}
-
-function executar(sql, params = []) {
-    return new Promise((resolve, reject) => db.run(sql, params, function (err) { err ? reject(err) : resolve(this); }));
-}
+const { consultarTodos, executar } = db;
 
 // Coleta o conteúdo das impressões e registra quedas do PRINTSRV; nunca lança.
 let coletandoConteudos = false;
@@ -1136,26 +1145,21 @@ app.put('/api/impressoras/:id', exigirPermissao('impressoras'), (req, res, next)
     });
 });
 
-// Remove a impressora e o histórico dela (as FKs ON DELETE CASCADE não são
-// aplicadas — o SQLite roda com foreign_keys desligado — e o histórico ficava órfão)
+// Remove a impressora e o histórico dela, tudo ou nada
 const TABELAS_DA_IMPRESSORA = ['historico_tinta', 'historico_paginas', 'historico_status', 'trocas_toner'];
 
 app.delete('/api/impressoras/:id', exigirPermissao('impressoras'), async (req, res, next) => {
     try {
-        await executar('BEGIN');
-        const r = await executar('DELETE FROM impressoras WHERE id = ?', [req.params.id]);
-        if (r.changes === 0) {
-            await executar('ROLLBACK');
-            return res.status(404).json({ erro: 'Impressora não encontrada' });
-        }
-        for (const tabela of TABELAS_DA_IMPRESSORA) {
-            await executar(`DELETE FROM ${tabela} WHERE impressora_id = ?`, [req.params.id]);
-        }
-        await executar('COMMIT');
+        const removidas = await db.transacao(async t => {
+            for (const tabela of TABELAS_DA_IMPRESSORA) {
+                await t.executar(`DELETE FROM ${tabela} WHERE impressora_id = ?`, [req.params.id]);
+            }
+            return (await t.executar('DELETE FROM impressoras WHERE id = ?', [req.params.id])).changes;
+        });
+        if (!removidas) return res.status(404).json({ erro: 'Impressora não encontrada' });
         invalidarCacheDash();
         res.status(204).end();
     } catch (e) {
-        await executar('ROLLBACK').catch(() => {});
         next(e);
     }
 });
@@ -2037,7 +2041,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ erro: 'Erro interno do servidor' });
 });
 
-module.exports = { app, db, dbReady, saude: { registrarColetaSnmp }, exigirVerImpressoes, parsePageLogLine, coletarImpressoes, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
+module.exports = { app, db, dbReady, saude: { registrarColetaSnmp }, exigirVerImpressoes, parsePageLogLine, coletarImpressoes, coletarHistorico, interpretarSuprimentos, serieDivergente, verificarPresencaNaRede, interpretarConsumiveisHP, interpretarSuprimentosHPWeb,
     detectarLeituraParada, atualizarLeiturasParadas, limparCacheNotificacoes, limparHistoricoAntigo, horasDoExpediente, preverFimDosSuprimentos, previsaoAindaValida, modeloDeEstoque };
 
 // ── Inicialização e graceful shutdown (apenas quando executado diretamente) ────

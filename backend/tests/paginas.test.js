@@ -74,7 +74,7 @@ describe('paginasPorPeriodo', () => {
 
 describe('GET /api/relatorios/paginas/:id', () => {
     it('soma as diferenças horárias e informa o contador mais recente', async () => {
-        await run('DELETE FROM historico_paginas WHERE impressora_id = 777');
+        await run("INSERT INTO impressoras (id, nome, modelo, conexao) VALUES (777, 'X', 'M', 'usb')"); // usb: sem leitura ao vivo
         const agora = Date.now();
         const leituras = [
             [5000, agora - 40 * 24 * HORA], // fora da janela de 30 dias: só base
