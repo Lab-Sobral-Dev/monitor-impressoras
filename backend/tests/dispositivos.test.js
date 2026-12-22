@@ -97,7 +97,8 @@ describe('DELETE /api/impressoras/:id', () => {
 describe('POST /api/impressoras/:id/imprimir', () => {
     it('impressora que recusa conexão: responde erro uma única vez, sem derrubar o servidor', async () => {
         // 127.0.0.1 sem nada nas portas 631/9100 recusa na hora (IPP, IPP e RAW falham)
-        await cadastrar({ ip: '127.0.0.1' });
+        // (direto no banco: o cadastro não aceita esse endereço)
+        await run("INSERT INTO impressoras (nome, ip, modelo) VALUES ('HP', '127.0.0.1', 'M')");
         const [{ id }] = (await request(app).get('/api/impressoras').set(await auth())).body;
         const res = await request(app).post(`/api/impressoras/${id}/imprimir`).set(await auth()).send({ conteudo: 'teste' });
         expect(res.status).toBe(502);

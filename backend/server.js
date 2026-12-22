@@ -21,6 +21,7 @@ const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
 const { prepararBanco } = require('./lib/preparar-banco');
 const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
 const { montarSaude } = require('./lib/saude');
+const { criarFiltroDeIp, erroDeTexto, escaparLike } = require('./lib/validacao');
 const { FUSO_HORAS, isoHaDias, msDoBanco } = require('./lib/datas');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
@@ -38,7 +39,8 @@ const app = express();
 app.set('trust proxy', 1);
 
 // ── Validação de IP e campos de impressora ────────────────────────────────────
-const IPV4_RE = /^((25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(25[0-5]|2[0-4]\d|[01]?\d\d?)$/;
+// O servidor abre conexão (SNMP, HTTP, IPP) com o IP cadastrado: só vale a faixa das impressoras
+const erroDeIp = criarFiltroDeIp(process.env.FAIXAS_IMPRESSORAS);
 
 // Impressora conectada via USB: sem IP, sem consulta SNMP nem histórico de status
 const CONEXOES = ['rede', 'usb'];
@@ -61,33 +63,31 @@ function ehUSB(imp) {
     return imp?.conexao === 'usb';
 }
 
-function validarImpressora(body, obrigatorio = true) {
+const LIMITES_IMPRESSORA = { nome: 80, modelo: 120, localizacao: 80, numero_serie: 64, comunidade: 64, estoque_modelo: 120 };
+
+// ipAtual: na edição, o IP que a impressora já tem continua aceito mesmo fora da faixa
+function validarImpressora(body, obrigatorio = true, ipAtual = null) {
     const erros = [];
     const { nome, ip, modelo, conexao } = body;
     if (obrigatorio || nome !== undefined) {
         if (!nome || typeof nome !== 'string' || !nome.trim()) erros.push('nome é obrigatório');
     }
+    for (const [campo, maximo] of Object.entries(LIMITES_IMPRESSORA)) {
+        const erro = erroDeTexto(campo, body[campo], maximo);
+        if (erro) erros.push(erro);
+    }
     if (conexao !== undefined && !CONEXOES.includes(conexao)) erros.push("conexao deve ser 'rede' ou 'usb'");
     const ipTexto = String(ip ?? '').trim();
-    if (ipTexto && !IPV4_RE.test(ipTexto)) erros.push('ip inválido (use formato IPv4)');
+    const recusa = !ipTexto || ipTexto === ipAtual ? null
+        : typeof ip !== 'string' ? 'ip inválido (use formato IPv4)' : erroDeIp(ipTexto);
+    if (recusa) erros.push(recusa);
     else if (obrigatorio && !ipTexto && conexao !== 'usb') erros.push('ip é obrigatório para impressora de rede');
     if (obrigatorio || modelo !== undefined) {
         if (!modelo || typeof modelo !== 'string' || !modelo.trim()) erros.push('modelo é obrigatório');
     }
-    const { numero_serie } = body;
-    if (numero_serie !== undefined && numero_serie !== null && (typeof numero_serie !== 'string' || numero_serie.length > 64)) {
-        erros.push('numero_serie deve ser texto de até 64 caracteres');
-    }
-    const { tipo, material, comunidade } = body;
+    const { tipo, material } = body;
     if (tipo !== undefined && !TIPOS_IMPRESSORA.includes(tipo)) erros.push(`tipo deve ser ${TIPOS_IMPRESSORA.join(', ')}`);
     if (material !== undefined && !MATERIAIS.includes(material)) erros.push(`material deve ser ${MATERIAIS.join(' ou ')}`);
-    if (comunidade !== undefined && comunidade !== null && (typeof comunidade !== 'string' || comunidade.length > 64)) {
-        erros.push('comunidade deve ser texto de até 64 caracteres');
-    }
-    const { estoque_modelo } = body;
-    if (estoque_modelo !== undefined && estoque_modelo !== null && (typeof estoque_modelo !== 'string' || estoque_modelo.length > 120)) {
-        erros.push('estoque_modelo deve ser texto de até 120 caracteres');
-    }
     return erros;
 }
 
@@ -127,13 +127,25 @@ async function carregarEstoquePorModelo() {
     return porModelo;
 }
 
+const ESTADOS_ESTOQUE = ['Novo', 'Usado'];
+const MAX_ESTOQUE = 100000;
+
+function validarItemEstoque({ modelo, insumo, estado }) {
+    const erros = [erroDeTexto('modelo', modelo, 120), erroDeTexto('insumo', insumo, 120)].filter(Boolean);
+    if (estado && !ESTADOS_ESTOQUE.includes(estado)) erros.push(`estado deve ser ${ESTADOS_ESTOQUE.join(' ou ')}`);
+    return erros;
+}
+
 function validarEstoque(body) {
-    const erros = [];
+    const erros = validarItemEstoque(body);
     const { modelo, insumo, quantidade } = body;
     if (!modelo || typeof modelo !== 'string' || !modelo.trim()) erros.push('modelo é obrigatório');
     if (!insumo  || typeof insumo  !== 'string' || !insumo.trim())  erros.push('insumo é obrigatório');
     if (quantidade === undefined || quantidade === null) erros.push('quantidade é obrigatória');
-    else if (!Number.isInteger(Number(quantidade)) || Number(quantidade) < 0) erros.push('quantidade deve ser inteiro >= 0');
+    else if (!(typeof quantidade === 'number' || (typeof quantidade === 'string' && quantidade.trim()))
+        || !Number.isInteger(Number(quantidade)) || Number(quantidade) < 0 || Number(quantidade) > MAX_ESTOQUE) {
+        erros.push(`quantidade deve ser inteiro >= 0 e até ${MAX_ESTOQUE}`);
+    }
     return erros;
 }
 
@@ -504,6 +516,7 @@ app.get('/api/saude', limiterSaude, (req, res) => {
 
 app.use(limiterGlobal);
 app.use(express.json({ limit: '100kb' }));
+app.use((req, res, next) => { req.body ??= {}; next(); }); // sem corpo: a validação de cada rota responde
 
 const publicDirs = [
     path.join(__dirname, '..', 'frontend', 'public'),
@@ -961,13 +974,12 @@ app.post('/api/impressoras', exigirPermissao('impressoras'), async (req, res, ne
 });
 
 app.put('/api/impressoras/:id', exigirPermissao('impressoras'), (req, res, next) => {
-    const erros = validarImpressora(req.body, false);
-    if (erros.length) return res.status(400).json({ erro: erros.join('; ') });
-
     const { nome, modelo, ip, localizacao, comunidade, tipo, material, numero_serie, conexao, estoque_modelo } = req.body;
     db.get('SELECT * FROM impressoras WHERE id = ?', [req.params.id], async (err, existing) => {
         if (err) { console.error(err); return next(err); }
         if (!existing) return res.status(404).json({ erro: 'Impressora não encontrada' });
+        const erros = validarImpressora(req.body, false, existing.ip);
+        if (erros.length) return res.status(400).json({ erro: erros.join('; ') });
         // Vazia ou com a máscara = manter a atual
         const comunidadeNova = String(comunidade ?? '').trim().replace(MASCARA_COMUNIDADE, '');
         const conexaoFinal = conexao ?? existing.conexao ?? 'rede';
@@ -1040,7 +1052,7 @@ app.post('/api/estoque', exigirPermissao('estoque'), (req, res, next) => {
     db.run(
         `INSERT INTO estoque (modelo, insumo, quantidade, estado) VALUES (?,?,?,?)
          ON CONFLICT(modelo, insumo, estado) DO UPDATE SET quantidade = excluded.quantidade`,
-        [modelo, insumo, quantidade, estado || 'Novo'],
+        [modelo, insumo, Number(quantidade), estado || 'Novo'],
         (err) => {
             if (err) { console.error(err); return next(err); }
             invalidarCacheDash(); // o painel mostra o estoque de cada impressora
@@ -1059,13 +1071,15 @@ app.post('/api/estoque/ajuste', exigirPermissao('estoque'), async (req, res, nex
     if (!modelo || typeof modelo !== 'string' || !insumo || typeof insumo !== 'string') {
         return res.status(400).json({ erro: 'modelo e insumo são obrigatórios' });
     }
+    const erros = validarItemEstoque(req.body);
+    if (erros.length) return res.status(400).json({ erro: erros.join('; ') });
     if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 100) {
         return res.status(400).json({ erro: 'delta deve ser inteiro entre -100 e 100, diferente de zero' });
     }
     try {
         await executar(
             `INSERT INTO estoque (modelo, insumo, quantidade, estado) VALUES (?, ?, ?, ?)
-             ON CONFLICT(modelo, insumo, estado) DO UPDATE SET quantidade = MAX(0, estoque.quantidade + ?)`,
+             ON CONFLICT(modelo, insumo, estado) DO UPDATE SET quantidade = MIN(${MAX_ESTOQUE}, MAX(0, estoque.quantidade + ?))`,
             [modelo, insumo, Math.max(0, delta), estado, delta]);
         const [linha] = await consultarTodos('SELECT quantidade FROM estoque WHERE modelo = ? AND insumo = ? AND estado = ?',
             [modelo, insumo, estado]);
@@ -1375,7 +1389,8 @@ app.post('/api/impressoras/:id/imprimir', exigirPermissao('imprimir'), (req, res
 
 app.get('/api/descobrir', limiterDescoberta, exigirPermissao('impressoras'), async (req, res, next) => {
     const ip = String(req.query.ip || '').trim();
-    if (!IPV4_RE.test(ip)) return res.status(400).json({ erro: 'IP inválido' });
+    const recusa = erroDeIp(ip);
+    if (recusa) return res.status(400).json({ erro: recusa.replace(/^ip/, 'IP') });
     try {
         res.json(await descobrirImpressora(ip));
     } catch (e) {
@@ -1573,8 +1588,10 @@ app.post('/api/relatorios/trocas-toner', exigirPermissao('relatorios'), (req, re
     if (!corLimpa) return res.status(400).json({ erro: 'Informe a cor do toner' });
     const pctAnt = percentual_anterior === '' || percentual_anterior == null ? null : Number(percentual_anterior);
     const pctNovo = percentual_novo === '' || percentual_novo == null ? null : Number(percentual_novo);
-    if (pctAnt != null && (pctAnt < 0 || pctAnt > 100)) return res.status(400).json({ erro: 'Percentual anterior inválido' });
-    if (pctNovo != null && (pctNovo < 0 || pctNovo > 100)) return res.status(400).json({ erro: 'Percentual novo inválido' });
+    const erroTexto = erroDeTexto('cor', corLimpa, 40) || erroDeTexto('observacao', observacao, 500);
+    if (erroTexto) return res.status(400).json({ erro: erroTexto });
+    if (pctAnt != null && !(pctAnt >= 0 && pctAnt <= 100)) return res.status(400).json({ erro: 'Percentual anterior inválido' });
+    if (pctNovo != null && !(pctNovo >= 0 && pctNovo <= 100)) return res.status(400).json({ erro: 'Percentual novo inválido' });
     db.get('SELECT id FROM impressoras WHERE id = ?', [impId], (err, imp) => {
         if (err) return next(err);
         if (!imp) return res.status(404).json({ erro: 'Impressora não encontrada' });
@@ -1678,8 +1695,9 @@ app.get('/api/impressoes', exigirVerImpressoes, async (req, res, next) => {
             params.push(String(req.query.usuario));
         }
         if (req.query.busca) {
-            condicoes.push('(c.usuario LIKE ? OR c.documento LIKE ?)');
-            params.push(`%${req.query.busca}%`, `%${req.query.busca}%`);
+            condicoes.push("(c.usuario LIKE ? ESCAPE '\\' OR c.documento LIKE ? ESCAPE '\\')");
+            const trecho = `%${escaparLike(req.query.busca)}%`;
+            params.push(trecho, trecho);
         }
         if (req.query.setor) {
             condicoes.push(`${SQL_SETOR_CONTEUDO} = ?`);
@@ -1743,12 +1761,12 @@ app.get('/api/relatorios/auditoria', exigirPermissao('relatorios'), (req, res, n
     const condicoes = ['registrado_em >= ?'];
     const params = [isoHaDias(dias)];
     if (req.query.usuario) {
-        condicoes.push('usuario LIKE ?');
-        params.push(`%${req.query.usuario}%`);
+        condicoes.push("usuario LIKE ? ESCAPE '\\'");
+        params.push(`%${escaparLike(req.query.usuario)}%`);
     }
     if (req.query.impressora) {
         condicoes.push('impressora = ?');
-        params.push(req.query.impressora);
+        params.push(String(req.query.impressora));
     }
     const onde = condicoes.join(' AND ');
     Promise.all([
