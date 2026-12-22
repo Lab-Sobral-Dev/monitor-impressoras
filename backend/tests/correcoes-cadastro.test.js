@@ -1,12 +1,12 @@
 'use strict';
 
-const sqlite3 = require('sqlite3');
+const { abrirBanco } = require('../lib/banco');
 const { aplicarCorrecoesCadastro } = require('../lib/correcoes-cadastro');
 
 const silencioso = { log: () => {}, error: () => {} };
 
 function novoBanco(linhas) {
-    const db = new sqlite3.Database(':memory:');
+    const db = abrirBanco(':memory:');
     return new Promise((resolve, reject) => {
         db.serialize(() => {
             db.run(`CREATE TABLE impressoras (id INTEGER PRIMARY KEY, nome TEXT, ip TEXT, modelo TEXT, numero_serie TEXT, localizacao TEXT, comunidade TEXT, tipo TEXT, material TEXT, conexao TEXT)`);

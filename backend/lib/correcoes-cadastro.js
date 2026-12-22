@@ -75,40 +75,38 @@ const CORRECOES = [
     },
 ];
 
-function rodar(db, sql, params = []) {
-    return new Promise((resolve, reject) => db.run(sql, params, function (err) { err ? reject(err) : resolve(this.changes); }));
+function criarTabelaDeControle(db) {
+    return db.executar(`CREATE TABLE IF NOT EXISTS correcoes_aplicadas (
+        id TEXT PRIMARY KEY,
+        descricao TEXT,
+        aplicada_em TEXT
+    )`);
 }
 
-function linha(db, sql, params = []) {
-    return new Promise((resolve, reject) => db.get(sql, params, (err, row) => err ? reject(err) : resolve(row)));
-}
-
-// Aplica as correções pendentes, em ordem. Erros são registrados e não impedem o
-// sistema de subir (a correção com erro tenta de novo no próximo reinício).
+// Aplica as correções pendentes, em ordem, cada uma numa transação com a própria marca.
+// Banco que já está no estado final (produção): só marca, sem executar nada.
+// Erros são registrados e não impedem o sistema de subir (tenta de novo no próximo reinício).
 async function aplicarCorrecoesCadastro(db, log = console) {
-    try {
-        await rodar(db, `CREATE TABLE IF NOT EXISTS correcoes_aplicadas (
-            id TEXT PRIMARY KEY,
-            descricao TEXT,
-            aplicada_em TEXT DEFAULT (datetime('now'))
-        )`);
-    } catch (err) {
-        log.error(`Correções de cadastro: não foi possível criar correcoes_aplicadas: ${err.message}`);
-        return;
-    }
+    await criarTabelaDeControle(db);
     for (const c of CORRECOES) {
         try {
-            if (await linha(db, 'SELECT 1 FROM correcoes_aplicadas WHERE id = ?', [c.id])) continue;
-            let alteradas = 0;
-            for (const sql of [].concat(c.sql)) alteradas += await rodar(db, sql);
+            if ((await db.consultarTodos('SELECT 1 FROM correcoes_aplicadas WHERE id = ?', [c.id])).length) continue;
+            const alteradas = await db.transacao(async t => {
+                const concluida = async () => (await t.consultarTodos(c.concluida)).length > 0;
+                let linhas = 0;
+                if (!await concluida()) {
+                    for (const sql of [].concat(c.sql)) linhas += (await t.executar(sql)).changes;
+                    if (!linhas && !await concluida()) return 0; // ainda não dá para aplicar: segue pendente
+                }
+                await t.executar('INSERT INTO correcoes_aplicadas (id, descricao, aplicada_em) VALUES (?, ?, ?)',
+                    [c.id, c.descricao, new Date().toISOString()]);
+                return linhas;
+            });
             if (alteradas) log.log(`Correção de cadastro aplicada: ${c.descricao}`);
-            if (alteradas || await linha(db, c.concluida)) {
-                await rodar(db, 'INSERT OR IGNORE INTO correcoes_aplicadas (id, descricao) VALUES (?, ?)', [c.id, c.descricao]);
-            }
         } catch (err) {
             log.error(`Correção de cadastro falhou (${c.descricao}): ${err.message}`);
         }
     }
 }
 
-module.exports = { aplicarCorrecoesCadastro, CORRECOES };
+module.exports = { aplicarCorrecoesCadastro, criarTabelaDeControle, CORRECOES };

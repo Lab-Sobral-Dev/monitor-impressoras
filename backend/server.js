@@ -18,7 +18,7 @@ const {
 const { abrirBanco } = require('./lib/banco');
 const { gerarPDF } = require('./lib/pdf');
 const { criarClienteZabbix, buscarNotificacoes } = require('./lib/zabbix');
-const { aplicarCorrecoesCadastro } = require('./lib/correcoes-cadastro');
+const { prepararBanco } = require('./lib/preparar-banco');
 const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
 const { montarSaude } = require('./lib/saude');
 const {
@@ -408,157 +408,13 @@ function lerCommit() {
 }
 const VERSAO_APP = { versao: require('./package.json').version, commit: lerCommit() };
 
-const dbReady = new Promise(resolve => {
-    db.serialize(() => {
-        db.run(`CREATE TABLE IF NOT EXISTS impressoras (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT, ip TEXT, modelo TEXT, localizacao TEXT, comunidade TEXT, tipo TEXT, material TEXT
-        )`);
-        db.run(`ALTER TABLE impressoras ADD COLUMN material TEXT`, () => {});
-        db.run(`ALTER TABLE impressoras ADD COLUMN tipo TEXT`, () => {});
-        db.run(`ALTER TABLE impressoras ADD COLUMN numero_serie TEXT`, () => {});
-        db.run(`ALTER TABLE impressoras ADD COLUMN conexao TEXT NOT NULL DEFAULT 'rede'`, () => {});
-        db.run(`ALTER TABLE impressoras ADD COLUMN estoque_modelo TEXT`, () => {});
-        db.run(`UPDATE impressoras SET material = 'Toner' WHERE material IS NULL`);
-        db.run(`UPDATE impressoras SET tipo = 'Colorido' WHERE tipo IS NULL`);
-        db.run(`CREATE TABLE IF NOT EXISTS estoque (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            modelo TEXT, insumo TEXT, quantidade INTEGER, estado TEXT,
-            UNIQUE(modelo, insumo, estado)
-        )`);
-        db.run(`
-            INSERT OR REPLACE INTO estoque (modelo, insumo, quantidade, estado)
-            SELECT modelo, insumo, SUM(quantidade), 'Novo'
-            FROM estoque
-            GROUP BY modelo, insumo
-            HAVING COUNT(*) > 1
-        `, () => {
-            db.run(`DELETE FROM estoque WHERE estado != 'Novo' AND rowid NOT IN (
-                SELECT MIN(rowid) FROM estoque GROUP BY modelo, insumo
-            )`);
-        });
-        db.run(`CREATE TABLE IF NOT EXISTS usuarios (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT NOT NULL,
-            usuario TEXT NOT NULL UNIQUE,
-            senha_hash TEXT NOT NULL,
-            trocar_senha INTEGER DEFAULT 0,
-            perfil TEXT DEFAULT 'operador',
-            permissoes TEXT DEFAULT '[]',
-            ativo INTEGER DEFAULT 1,
-            criado_em TEXT DEFAULT (datetime('now'))
-        )`);
-        db.run(`ALTER TABLE usuarios ADD COLUMN trocar_senha INTEGER DEFAULT 0`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN ultimo_login TEXT`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN perfil TEXT DEFAULT 'operador'`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN ver_impressoes INTEGER DEFAULT 0`, () => {});
-        db.run(`ALTER TABLE usuarios ADD COLUMN permissoes TEXT DEFAULT '[]'`, () => {});
-        db.run(`UPDATE usuarios SET perfil = 'operador' WHERE perfil IS NULL`);
-        db.run(`UPDATE usuarios SET permissoes = '[]' WHERE permissoes IS NULL`);
-        db.run(`CREATE TABLE IF NOT EXISTS historico_paginas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            impressora_id INTEGER NOT NULL,
-            paginas_total INTEGER,
-            coletado_em TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY (impressora_id) REFERENCES impressoras(id) ON DELETE CASCADE
-        )`);
-        db.run(`CREATE TABLE IF NOT EXISTS historico_tinta (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            impressora_id INTEGER NOT NULL,
-            cor TEXT NOT NULL,
-            percentual INTEGER,
-            coletado_em TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY (impressora_id) REFERENCES impressoras(id) ON DELETE CASCADE
-        )`);
-        db.run(`CREATE TABLE IF NOT EXISTS trocas_toner (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            impressora_id INTEGER NOT NULL,
-            cor TEXT NOT NULL,
-            percentual_anterior INTEGER,
-            percentual_novo INTEGER,
-            observacao TEXT,
-            usuario TEXT,
-            registrado_em TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY (impressora_id) REFERENCES impressoras(id) ON DELETE CASCADE
-        )`);
-        db.run(`CREATE TABLE IF NOT EXISTS historico_status (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            impressora_id INTEGER NOT NULL,
-            online INTEGER NOT NULL,
-            registrado_em TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY (impressora_id) REFERENCES impressoras(id) ON DELETE CASCADE
-        )`);
-        // Histórico cresce ~1 linha por impressora/cor por hora — consultas por impressora e data
-        db.run(`CREATE INDEX IF NOT EXISTS idx_historico_tinta_impressora ON historico_tinta (impressora_id, coletado_em)`);
-        db.run(`CREATE INDEX IF NOT EXISTS idx_historico_paginas_impressora ON historico_paginas (impressora_id, coletado_em)`);
-        db.run(`CREATE INDEX IF NOT EXISTS idx_historico_status_impressora ON historico_status (impressora_id, registrado_em)`);
-        db.run(`CREATE TABLE IF NOT EXISTS impressoes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            impressora TEXT,
-            usuario TEXT,
-            job_id INTEGER,
-            paginas INTEGER,
-            copias INTEGER,
-            hostname_origem TEXT,
-            documento TEXT,
-            registrado_em TEXT DEFAULT (datetime('now'))
-        )`);
-        // Contagem real (job_pages.log do PRINTSRV) por impressora+trabalho. Ela pode chegar numa coleta
-        // diferente da linha do page_log: fica guardada para casar nos dois sentidos.
-        db.run(`CREATE INDEX IF NOT EXISTS idx_impressoes_trabalho ON impressoes (impressora, job_id, registrado_em)`);
-        db.run(`CREATE TABLE IF NOT EXISTS impressoes_contagem (
-            impressora TEXT NOT NULL,
-            job_id INTEGER NOT NULL,
-            paginas INTEGER,
-            copias INTEGER,
-            registrado_em TEXT DEFAULT (datetime('now')),
-            PRIMARY KEY (impressora, job_id)
-        )`);
-        db.run(`CREATE TABLE IF NOT EXISTS impressoes_cursor (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            last_line INTEGER NOT NULL DEFAULT 0,
-            last_line_jobpages INTEGER NOT NULL DEFAULT 0
-        )`);
-        db.run(`ALTER TABLE impressoes_cursor ADD COLUMN last_line_jobpages INTEGER NOT NULL DEFAULT 0`, () => {});
-        db.run(`INSERT OR IGNORE INTO impressoes_cursor (id, last_line, last_line_jobpages) VALUES (1, 0, 0)`);
-        // Conteúdo das impressões (PDF/JPG) baixado do PRINTSRV; arquivos = JSON de caminhos relativos a IMPRESSOES_DIR
-        db.run(`CREATE TABLE IF NOT EXISTS impressoes_conteudo (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            origem_id TEXT,
-            job_id INTEGER,
-            fila TEXT,
-            ip_destino TEXT,
-            usuario TEXT,
-            hostname_origem TEXT,
-            documento TEXT,
-            paginas INTEGER,
-            tipo TEXT,
-            arquivos TEXT,
-            impresso_em TEXT,
-            UNIQUE(fila, job_id, impresso_em)
-        )`);
-        db.run(`CREATE INDEX IF NOT EXISTS idx_impressoes_conteudo_impresso_em ON impressoes_conteudo (impresso_em)`);
-        // Períodos em que o PRINTSRV esteve inalcançável (fim nulo = queda em andamento)
-        db.run(`CREATE TABLE IF NOT EXISTS printsrv_quedas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            inicio TEXT NOT NULL,
-            fim TEXT
-        )`);
-        db.run(`CREATE TABLE IF NOT EXISTS notificacoes_lidas (
-            usuario TEXT NOT NULL,
-            evento_id TEXT NOT NULL,
-            lida_em TEXT DEFAULT (datetime('now')),
-            PRIMARY KEY (usuario, evento_id)
-        )`);
-        // Correções de cadastro pendentes (cada uma roda uma vez só; ver lib/correcoes-cadastro.js)
-        db.run('SELECT 1', () => aplicarCorrecoesCadastro(db).then(resolve));
-    });
-});
+// Estrutura e migrações (lib/preparar-banco.js). O servidor só escuta depois disso.
+const dbReady = prepararBanco(db);
 
 // Depois de reiniciar, a idade da coleta SNMP vem do histórico (até a próxima coleta).
 dbReady.then(() => db.get('SELECT MAX(registrado_em) AS em FROM historico_status', [], (err, row) => {
     if (!err && ultimaColetaSnmp === null) ultimaColetaSnmp = msDoBanco(row && row.em);
-}));
+})).catch(() => {}); // banco com problema: tratado na inicialização
 
 // ── Middleware stack (ordem: helmet → cors → rate limit → body → static) ─────
 // useDefaults:false evita que o Helmet readicione upgrade-insecure-requests
@@ -2047,9 +1903,11 @@ module.exports = { app, db, dbReady, saude: { registrarColetaSnmp }, exigirVerIm
 // ── Inicialização e graceful shutdown (apenas quando executado diretamente) ────
 if (require.main === module) {
     const PORT   = process.env.PORT || 3000;
-    const server = app.listen(PORT, () => console.log(`Servidor em http://localhost:${PORT}`));
+    let server = null;
 
     dbReady.then(() => {
+        server = app.listen(PORT, () => console.log(`Servidor em http://localhost:${PORT}`));
+
         limparHistoricoAntigo();
         setInterval(limparHistoricoAntigo, 24 * 60 * 60 * 1000).unref();
         limparConteudosImpressao();
@@ -2064,13 +1922,16 @@ if (require.main === module) {
             coletarConteudosEAlcance();
             setInterval(coletarConteudosEAlcance, 5 * 60 * 1000).unref();
         }
+    }).catch(err => {
+        console.error('Não foi possível preparar o banco de dados; o servidor não vai iniciar:', err.message);
+        process.exit(1);
     });
 
     function encerrar(sinal) {
         console.log(`\n${sinal} recebido. Encerrando servidor...`);
-        server.close(() => {
-            db.close(() => process.exit(0));
-        });
+        const fecharBanco = () => db.close(() => process.exit(0));
+        if (server) server.close(fecharBanco);
+        else fecharBanco();
         setTimeout(() => process.exit(1), 10000).unref();
     }
 
