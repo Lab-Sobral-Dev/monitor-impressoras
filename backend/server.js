@@ -155,12 +155,14 @@ function validarEstoque(body) {
 let dashCache     = null;
 let dashCacheAt   = 0;
 let dashRefreshing = null; // Promise da atualização em andamento
+let dashVersao    = 0;    // muda a cada alteração de cadastro ou estoque
 const DASH_TTL    = 60_000;
 const DASH_MIN_RELEITURA = 15_000;
 
 function invalidarCacheDash() {
     dashCache = null;
     dashCacheAt = 0;
+    dashVersao++;
 }
 
 // Quem chega durante uma atualização espera a mesma atualização terminar (antes
@@ -171,9 +173,21 @@ function refreshDashCache(rows) {
 }
 
 async function atualizarDashCache(rows) {
+    let versao = dashVersao;
+    let resultados = await lerPainel(rows);
+    // Cadastro ou estoque mudou durante a leitura da rede: o que foi lido já está velho
+    while (versao !== dashVersao) {
+        versao = dashVersao;
+        resultados = await lerPainel(await consultarTodos(SQL_PAINEL));
+    }
+    dashCache   = resultados;
+    dashCacheAt = Date.now();
+}
+
+async function lerPainel(rows) {
     const estoquePorModelo = await carregarEstoquePorModelo();
     // A comunidade só serve para esta leitura: não entra no cache nem nas respostas
-    const resultados = await Promise.all(rows.map(async ({ comunidade, ...imp }) => {
+    return Promise.all(rows.map(async ({ comunidade, ...imp }) => {
         const snmpData = ehUSB(imp) ? SEM_MONITORAMENTO : await obterDadosSNMP(imp.ip, comunidade);
         const grupoEstoque = modeloDeEstoque(imp);
         return {
@@ -186,8 +200,6 @@ async function atualizarDashCache(rows) {
             estoque: estoquePorModelo[grupoEstoque] || {}
         };
     }));
-    dashCache   = resultados;
-    dashCacheAt = Date.now();
 }
 
 // ── Sessões de admin ──────────────────────────────────────────────────────────
@@ -861,12 +873,12 @@ async function gravarImpressao(t, p) {
 
 // ── Rotas ─────────────────────────────────────────────────────────────────────
 
-// Uso interno: a comunidade é retirada em atualizarDashCache antes de ir para o cache
+// Uso interno: a comunidade é retirada em lerPainel antes de ir para o cache
 const SQL_PAINEL = 'SELECT id, nome, ip, modelo, localizacao, comunidade, tipo, material, numero_serie, conexao, estoque_modelo FROM impressoras';
 
-// Dados do painel (cache de 1 min); espera a atualização se ainda não houver
+// Dados do painel (cache de 1 min); espera a atualização se não houver ou se passou do prazo
 async function painelAtual() {
-    if (!dashCache) await refreshDashCache(await consultarTodos(SQL_PAINEL));
+    if (!dashCache || Date.now() - dashCacheAt >= DASH_TTL) await refreshDashCache(await consultarTodos(SQL_PAINEL));
     return dashCache || [];
 }
 
