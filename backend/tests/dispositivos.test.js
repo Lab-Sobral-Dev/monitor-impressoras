@@ -106,4 +106,44 @@ describe('POST /api/impressoras/:id/imprimir', () => {
         // o servidor continua respondendo
         expect((await request(app).get('/api/impressoras').set(await auth())).status).toBe(200);
     });
+
+    it.each([
+        ['conteúdo numérico', { conteudo: 123 }],
+        ['conteúdo em lista', { conteudo: ['a'] }],
+        ['conteúdo vazio', { conteudo: '' }],
+        ['relatório em texto', { conteudo: 'a', relatorio: 'x' }],
+        ['título que não é texto', { conteudo: 'a', relatorio: { titulo: {}, secoes: [] } }],
+        ['seções que não são lista', { conteudo: 'a', relatorio: { secoes: {} } }],
+        ['seção nula', { conteudo: 'a', relatorio: { secoes: [null] } }],
+        ['texto da seção que não é texto', { conteudo: 'a', relatorio: { secoes: [{ titulo: 'T', texto: 1 }] } }],
+        ['tinta nula', { conteudo: 'a', relatorio: { secoes: [{ titulo: 'T', tinta: [null] }] } }]
+    ])('recusa pedido com %s', async (_d, corpo) => {
+        // USB: um pedido aceito para na regra de conexão, sem tentar imprimir
+        await cadastrar({ conexao: 'usb' });
+        const cabecalho = await auth();
+        const [{ id }] = (await request(app).get('/api/impressoras').set(cabecalho)).body;
+        const res = await request(app).post(`/api/impressoras/${id}/imprimir`).set(cabecalho).send(corpo);
+        expect(res.status).toBe(400);
+        expect(res.body.erro).toMatch(/^(Conteúdo|Relatório) /);
+    });
+
+    it('aceita o relatório no formato enviado pela tela', async () => {
+        await run("INSERT INTO impressoras (nome, ip, modelo) VALUES ('HP', '127.0.0.1', 'M')");
+        const cabecalho = await auth();
+        const [{ id }] = (await request(app).get('/api/impressoras').set(cabecalho)).body;
+        const secoes = [{ titulo: 'Tinta', texto: 'x', tinta: [{ cor: 'Preto', dia: '2026-12-01', percentual_medio: 50 }] }, { titulo: 'T', texto: '', tinta: [] }];
+        const res = await request(app).post(`/api/impressoras/${id}/imprimir`).set(cabecalho).send({ conteudo: 'a', relatorio: { titulo: 'R', secoes } });
+        expect(res.status).toBe(502); // passou da validação; não há impressora nesse endereço
+    });
+
+    it('falha ao montar o documento responde 500', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        await run("INSERT INTO impressoras (nome, ip, modelo) VALUES ('HP', '127.0.0.1', 'M')");
+        const cabecalho = await auth();
+        const [{ id }] = (await request(app).get('/api/impressoras').set(cabecalho)).body;
+        const res = await request(app).post(`/api/impressoras/${id}/imprimir`).set(cabecalho)
+            .send({ conteudo: 'a', relatorio: { secoes: [{ titulo: 'T', tinta: [{ cor: { toString: 1 } }] }] } });
+        expect(res.status).toBe(500);
+        expect((await request(app).get('/api/impressoras').set(cabecalho)).status).toBe(200);
+    });
 });

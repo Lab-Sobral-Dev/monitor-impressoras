@@ -48,7 +48,22 @@ function erroDeTexto(campo, valor, maximo) {
     return typeof valor === 'string' && valor.length <= maximo ? null : `${campo} deve ser texto de até ${maximo} caracteres`;
 }
 
+const ehObjeto = v => typeof v === 'object' && v !== null && !Array.isArray(v);
+const textoOuAusente = v => v === undefined || v === null || typeof v === 'string';
+
+// Motivo da recusa de um pedido de impressão ({ conteudo, relatorio? }), ou null
+function erroDeImpressao(conteudo, relatorio) {
+    if (conteudo === undefined || conteudo === null || conteudo === '') return 'Conteúdo não informado';
+    if (typeof conteudo !== 'string') return 'Conteúdo deve ser texto';
+    if (relatorio === undefined || relatorio === null) return null;
+    const secaoValida = s => ehObjeto(s) && textoOuAusente(s.titulo) && textoOuAusente(s.texto)
+        && (s.tinta === undefined || s.tinta === null || (Array.isArray(s.tinta) && s.tinta.every(ehObjeto)));
+    const valido = ehObjeto(relatorio) && textoOuAusente(relatorio.titulo)
+        && (relatorio.secoes === undefined || (Array.isArray(relatorio.secoes) && relatorio.secoes.every(secaoValida)));
+    return valido ? null : 'Relatório em formato inválido';
+}
+
 // % e _ digitados na busca valem como letra comum. Usar com LIKE ? ESCAPE '\'
 const escaparLike = texto => String(texto).replace(/[\\%_]/g, '\\$&');
 
-module.exports = { criarFiltroDeIp, erroDeTexto, escaparLike };
+module.exports = { criarFiltroDeIp, erroDeTexto, erroDeImpressao, escaparLike };

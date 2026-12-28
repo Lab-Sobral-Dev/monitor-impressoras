@@ -23,7 +23,7 @@ const { criarRegistroDeColeta, classificarFalha } = require('./lib/log-coleta');
 const { montarSaude } = require('./lib/saude');
 const { criarSessoes } = require('./lib/sessoes');
 const { criarVerificadorSSO, normalizarLogin } = require('./lib/sso');
-const { criarFiltroDeIp, erroDeTexto, escaparLike } = require('./lib/validacao');
+const { criarFiltroDeIp, erroDeTexto, erroDeImpressao, escaparLike } = require('./lib/validacao');
 const { FUSO_HORAS, isoHaDias, msDoBanco } = require('./lib/datas');
 const {
     DIA_MS, detectarLeituraParada, preverFimDosSuprimentos, ultimosNiveis, previsaoAindaValida,
@@ -1280,7 +1280,10 @@ app.delete('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) =>
 // ── Impressão via IPP + PDF (Canon MF / AirPrint) ────────────────────────────
 app.post('/api/impressoras/:id/imprimir', exigirPermissao('imprimir'), limiterImprimir, (req, res, next) => {
     const { conteudo, relatorio } = req.body;
-    if (!conteudo) return res.status(400).json({ erro: 'Conteúdo não informado' });
+    const recusa = erroDeImpressao(conteudo, relatorio);
+    if (recusa) return res.status(400).json({ erro: recusa });
+    // Montado antes da consulta ao banco, para o Express tratar uma eventual falha
+    const docBuf = gerarPDF(conteudo, relatorio);
 
     db.get('SELECT * FROM impressoras WHERE id = ?', [req.params.id], (err, imp) => {
         if (err || !imp) return res.status(404).json({ erro: 'Impressora não encontrada' });
@@ -1294,8 +1297,6 @@ app.post('/api/impressoras/:id/imprimir', exigirPermissao('imprimir'), limiterIm
             respondido = true;
             res.status(status).json(corpo);
         };
-
-        const docBuf = gerarPDF(conteudo, relatorio);
 
         function ippAttr(tag, name, value) {
             const nb = Buffer.from(name, 'utf8'), vb = Buffer.from(value, 'utf8');
