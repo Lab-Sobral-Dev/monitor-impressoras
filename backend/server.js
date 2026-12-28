@@ -1205,6 +1205,7 @@ app.put('/api/usuarios/:id', exigirPermissao('usuarios'), async (req, res) => {
     if (ver_impressoes !== undefined && !podeLiberarImpressoes(req.adminUser)) {
         return res.status(403).json({ erro: 'Somente quem já vê as impressões pode liberar este acesso.' });
     }
+    if (nome !== undefined && (typeof nome !== 'string' || !nome.trim())) return res.status(400).json({ erro: 'Nome é obrigatório.' });
     if (perfil !== undefined && !PERFIS.includes(perfil)) return res.status(400).json({ erro: MSG_PERFIL });
     let alvo;
     try { alvo = await buscarUsuario(req.params.id); } catch { return res.status(500).json({ erro: 'Erro ao atualizar.' }); }

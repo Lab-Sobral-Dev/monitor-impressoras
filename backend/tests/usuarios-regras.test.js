@@ -56,6 +56,14 @@ describe('valores ausentes ou inválidos', () => {
         expect(v.body).toMatchObject({ perfil: 'operador', permissoes: ['dashboard'] });
     });
 
+    test.each([['nulo', null], ['vazio', ''], ['só com espaços', '  '], ['numérico', 5]])('edição recusa nome %s e mantém o atual', async (_d, valor) => {
+        const o = await operador([]);
+        const r = await put(admin, o.id, { nome: valor });
+        expect(r.status).toBe(400);
+        expect(r.body.erro).toMatch(/Nome/);
+        expect((await porLogin(o.login)).nome).toBe('Op');
+    });
+
     test('padrões do banco: operador sem permissões', async () => {
         const login = nome('padrao');
         await run("INSERT INTO usuarios (nome, usuario, senha_hash) VALUES ('X', ?, 'x')", [login]);
