@@ -1189,12 +1189,14 @@
         (d.total_checkins > 0 ? Math.round(100 * d.checkins_online / d.total_checkins) : null);
       return { ...d, pct };
     });
-    const media = calculados.length ? Math.round(calculados.reduce((acc, d) => acc + Number(d.pct || 0), 0) / calculados.length) : 0;
+    // Sem coleta não é 0%: fica fora da média e da contagem
+    const comDados = calculados.filter(d => d.pct != null);
+    const media = comDados.length ? Math.round(comDados.reduce((acc, d) => acc + Number(d.pct), 0) / comDados.length) : null;
     let html = metricCards([
-      { label:'Média no expediente', value:media + '%', cls:media >= 90 ? 'ok' : media >= 60 ? 'wn' : 'no' },
+      { label:'Média no expediente', value:media == null ? 'Sem dados' : media + '%', cls:media == null ? '' : media >= 90 ? 'ok' : media >= 60 ? 'wn' : 'no' },
       { label:'Coletas', value:calculados.reduce((acc, d) => acc + Number(d.total_checkins || 0), 0).toLocaleString('pt-BR') },
-      { label:'Abaixo de 90%', value:calculados.filter(d => Number(d.pct || 0) < 90).length, cls:'wn' },
-      { label:'Sem dados', value:calculados.filter(d => d.pct == null).length }
+      { label:'Abaixo de 90%', value:comDados.filter(d => Number(d.pct) < 90).length, cls:'wn' },
+      { label:'Sem dados', value:calculados.length - comDados.length }
     ]);
     html += barrasHorizontais(calculados.map(d => ({
       label: d.nome,

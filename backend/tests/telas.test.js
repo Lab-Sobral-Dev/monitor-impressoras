@@ -219,6 +219,26 @@ test('dispositivos: "Editar cadastro" abre a edição uma vez, não de novo a ca
     expect(aberturas).toBe(1);
 });
 
+describe('disponibilidade impressa', () => {
+    const cartao = (html, rotulo) => new RegExp(`<span>${rotulo}</span><strong>([^<]*)<`).exec(html)[1];
+    const montar = async dados => {
+        const t = abrirTela('relatorios.html', { respostas: { '/api/impressoras': [], '/api/relatorios/disponibilidade': dados } });
+        await t.assentar();
+        return (await t.js('montarDisponibilidade()')).html;
+    };
+
+    test('impressora sem dados fica fora da média e de "Abaixo de 90%"', async () => {
+        const html = await montar([{ nome: 'A', uptime_pct: 100 }, { nome: 'B', uptime_pct: 80 }, { nome: 'C', uptime_pct: null, total_checkins: 0 }]);
+        expect(cartao(html, 'Média no expediente')).toBe('90%');
+        expect(cartao(html, 'Abaixo de 90%')).toBe('1');
+        expect(cartao(html, 'Sem dados')).toBe('1');
+    });
+
+    test('sem nenhuma coleta, a média não aparece como 0%', async () => {
+        expect(cartao(await montar([{ nome: 'C', uptime_pct: null, total_checkins: 0 }]), 'Média no expediente')).toBe('Sem dados');
+    });
+});
+
 test('usuários: o formulário de cadastro só existe para administrador', () => {
     const op = abrirTela('usuarios.html', { sessao: { perfil: 'operador', permissoes: ['usuarios'] } });
     expect(op.el('novoUsuario').removido).toBe(true);
