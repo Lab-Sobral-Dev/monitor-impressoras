@@ -209,6 +209,16 @@ describe('estados vazios e de erro', () => {
     });
 });
 
+test('dispositivos: "Editar cadastro" abre a edição uma vez, não de novo a cada recarga da lista', async () => {
+    const t = abrirTela('dispositivos.html', { busca: '?editar=7', respostas: { '/api/impressoras': [{ id: 7, modelo: 'M' }], '/api/estoque/modelos': [] } });
+    let aberturas = 0;
+    t.janela.document.querySelector = s => { expect(s).toBe('.btn-edit[data-id="7"]'); return { click: () => { aberturas++; } }; };
+    await t.assentar();
+    expect(aberturas).toBe(1);
+    await t.js('carregar()');
+    expect(aberturas).toBe(1);
+});
+
 test('usuários: o formulário de cadastro só existe para administrador', () => {
     const op = abrirTela('usuarios.html', { sessao: { perfil: 'operador', permissoes: ['usuarios'] } });
     expect(op.el('novoUsuario').removido).toBe(true);

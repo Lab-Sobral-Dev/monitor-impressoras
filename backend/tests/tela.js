@@ -29,7 +29,7 @@ function elemento() {
 const textoDe = el => [el.innerHTML, el.textContent, ...el.children.map(textoDe)].join(' ');
 
 // respostas: { '/api/x': corpo | { status, corpo } } (chave = caminho sem a query)
-function abrirTela(arquivo, { respostas = {}, sessao = {} } = {}) {
+function abrirTela(arquivo, { respostas = {}, sessao = {}, busca = '' } = {}) {
     const ids = new Map(), seletores = new Map(), graficos = [], destinos = [], pedidos = [];
     const pegar = (mapa, chave) => { if (!mapa.has(chave)) { const e = elemento(); e.parentElement = elemento(); mapa.set(chave, e); } return mapa.get(chave); };
     const guardado = new Map([['ic_token', JSON.stringify({ token: 't', usuario: 'u', perfil: 'admin', permissoes: [], ...sessao })]]);
@@ -39,7 +39,7 @@ function abrirTela(arquivo, { respostas = {}, sessao = {} } = {}) {
         getElementById: id => pegar(ids, id), querySelector: s => pegar(seletores, s), querySelectorAll: () => [],
         createElement: elemento, createTextNode: t => ({ ...elemento(), textContent: t })
     };
-    const location = { pathname: '/' + arquivo, hash: '', search: '', replace: u => destinos.push(u) };
+    const location = { pathname: '/' + arquivo, hash: '', search: busca, replace: u => destinos.push(u) };
     const janela = {
         document, location, sessionStorage: armazem, localStorage: armazem, console: { log() {}, error() {}, warn() {} },
         self: 1, top: 2, history: { replaceState() {}, pushState() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }),

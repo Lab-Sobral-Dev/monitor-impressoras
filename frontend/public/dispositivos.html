@@ -155,13 +155,16 @@
     })
     .catch(() => {});
 
+  // Vindo da ficha da impressora ("Editar cadastro"): abre a edição direto, só na primeira carga
+  let editarAoAbrir = new URLSearchParams(location.search).get('editar');
+
   async function carregar() {
     document.getElementById('loader').classList.add('show');
     try {
       todosImps = await apiJSON('/api/impressoras');
       renderizar(todosImps);
-      // Vindo da ficha da impressora ("Editar cadastro"): abre a edição direto
-      const editar = new URLSearchParams(location.search).get('editar');
+      const editar = editarAoAbrir;
+      editarAoAbrir = null;
       if (editar) document.querySelector(`.btn-edit[data-id="${CSS.escape(editar)}"]`)?.click();
     } catch (e) {
       document.getElementById('deviceBody').innerHTML =
