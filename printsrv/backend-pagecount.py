@@ -162,10 +162,15 @@ def main(argv=None, env=None):
             except OSError:
                 pass
 
-    if paginas:
-        registrar_job_pages(printer, user, job_id, copies, paginas, title)
-    else:
-        contar_em_segundo_plano(host, antes, printer, user, job_id, copies, title)
+    # O documento já foi enviado: falha na contagem não pode virar erro do trabalho, senão a
+    # fila (retry-job) imprime tudo de novo.
+    try:
+        if paginas:
+            registrar_job_pages(printer, user, job_id, copies, paginas, title)
+        else:
+            contar_em_segundo_plano(host, antes, printer, user, job_id, copies, title)
+    except Exception as e:
+        sys.stderr.write(f"WARNING: documento enviado, mas a contagem de páginas falhou: {e}\n")
     return 0
 
 

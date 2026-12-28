@@ -54,6 +54,20 @@ class PagecountTest(unittest.TestCase):
             self.assertEqual(pc.main(self.argv, self.env), 1)
         self.assertEqual(self.gravadas, [])
 
+    def test_falha_ao_registrar_paginas_nao_vira_erro_de_impressao(self):
+        # O documento já saiu: devolver erro faria a fila (retry-job) imprimir de novo
+        self.mocks[2].side_effect = OSError('disco cheio')
+        with mock.patch.object(pc, 'contar_paginas', return_value=1), mock.patch.object(pc.sys, 'stderr', io.StringIO()) as saida:
+            self.assertEqual(pc.main(self.argv, self.env), 0)
+        self.mocks[0].assert_called_once()
+        self.assertIn('WARNING: ', saida.getvalue())
+
+    def test_falha_ao_iniciar_contagem_pelo_snmp_nao_vira_erro_de_impressao(self):
+        self.mocks[3].side_effect = OSError('sem processos')
+        with mock.patch.object(pc, 'contar_paginas', return_value=None), mock.patch.object(pc.sys, 'stderr', io.StringIO()) as saida:
+            self.assertEqual(pc.main(self.argv, self.env), 0)
+        self.assertIn('WARNING: ', saida.getvalue())
+
     def test_documento_pela_entrada_padrao_tambem_e_contado(self):
         argv = self.argv[:6]
         contados = []
